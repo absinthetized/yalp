@@ -50,7 +50,7 @@ message(STATUS "MakeGain build stamp: ${PROJECT_VERSION} · ${MAKEGAIN_BUILD_SHA
 # --- plugin target (C3: VST3; C4 adds CLAP + AU) ----------------------------
 juce_add_plugin(MakeGain
   PRODUCT_NAME              "MakeGain"
-  COMPANY_NAME              "auto-make-gain"
+  COMPANY_NAME              "yalp authors"
   BUNDLE_ID                 "org.auto-make-gain.makegain"
   PLUGIN_MANUFACTURER_CODE  Amkg
   PLUGIN_CODE               Mkn1

@@ -1,10 +1,11 @@
-# MakeGain User Panel — Visual Grammar guideline
+# Plugin User Panels — Visual Grammar guideline
 
-Distilled from the PR-D UI-polish sessions (owner + agent, 2026-10-25),
-after four owner-guided design iterations on the PR-C panel. This is the
-learned-lessons document for all future MakeGain UI work: follow it by
-default; deviating from it is a design decision the owner judges first
-(same posture as FR changes — it is the panel's contract in miniature).
+Distilled from the MakeGain PR-D UI-polish sessions (owner + agent,
+2026-10-25), after four owner-guided design iterations on the PR-C panel.
+This is the shared panel language for every plugin's user panel (MakeGain
+is the reference implementation): follow it by default; deviating from
+it is a design decision the owner judges first (same posture as FR
+changes — it is the panel's contract in miniature).
 
 ## 1. Color vocabulary
 
@@ -113,8 +114,9 @@ only the control that would *change* the situation dims.
 Every visual change lands as a small **iteration commit** with:
 build + plugin install + owner's eyeball on the host **before** the
 commit (per the AGENTS.md cadence), then commit, then a short record in
-`doc/ai/m1-plan.md`. One iteration = owner-reviewed, revertible, and the
-m1-plan log keeps the rationale that survives refactors.
+`plugins/makegain/doc/ai/m1-plan.md`. One iteration = owner-reviewed,
+revertible, and the m1-plan log keeps the rationale that survives
+refactors.
 
 ## Witness history (where each rule earned its place)
 

@@ -1,7 +1,7 @@
 # MakeGain — Technical Specification
 
 > **Audience: AI/owner process material.** Technical spec + decision log +
-> working backlog. Humans: start at the README's docs map → `doc/human/`.
+> working backlog. Humans: start at the README's docs map.
 
 > Version: v0.1 — 2026-10-17; structure fixed 2026-10-20 (stray decision
 > subsections folded into §9/§11; no spec content changed).
@@ -121,7 +121,7 @@ gain ← slew(targetGain)                            // FR-3 ramp
 
 > Structural note (2026-10-20): the tree below is the *design-time* sketch
 > (spec-file names, e.g. `kweighting.c`); the actual file set evolved —
-> `doc/human/code-tour.md` is the file map of record.
+> `plugins/makegain/doc/human/code-tour.md` is the file map of record.
 
 ```
 src/
@@ -247,12 +247,12 @@ not to depend on JUCE internals that differ between standards.
 - CI enablement (deferred from v0 by FR-18; presets first).
 - Host-coverage gaps being worked at milestone level: AU exercise
   (GarageBand), Ardour+CLAP detection (build guide §6.10) — tracked in
-  `doc/ai/m1-plan.md` exit gates, not duplicated here.
+  `plugins/makegain/doc/ai/m1-plan.md` exit gates, not duplicated here.
 
 ## 11. Resolved backlog items
 
 - **Release & branching model** — resolved 2026-10-17; ratified text in
-  [release-model.md](release-model.md) (introduced by the
+  [release-model.md](../../../../doc/ai/release-model.md) (introduced by the
   first model-exercise PR). Key rulings: work-unit = branch = PR
   (milestone = largest PR); semver tags only — `v0.1.0` = M0 post-Asahi,
   `v1.0.0` triggers on completing the full frozen FR contract; no GitHub
@@ -279,7 +279,7 @@ that follows). §3.1 (measurement kernel) and §3.4 (realtime discipline)
 stand unchanged. The old §3.2/§3.3 text stays above as frozen history.
 
 Implemented engine contract (src/dsp/gain_computer.*; test rows
-R-D1..R-D9 in doc/ai/m1-plan.md, realized in tests/dsp/
+R-D1..R-D9 in plugins/makegain/doc/ai/m1-plan.md, realized in tests/dsp/
 gain_computer_test.cpp):
 
 - `target = clamp(−(loudness(wet) − loudness(dry)), ±MaxComp)` evaluated

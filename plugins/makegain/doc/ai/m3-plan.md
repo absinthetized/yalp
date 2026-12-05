@@ -23,7 +23,8 @@
   unchanged. The floor removes the pressure to change it: Fast is safe
   with the HP off.
 - **Docs deliverable includes human docs**, not only ledgers: the
-  behaviour must be readable by an end user in `doc/human/usage.md`.
+  behaviour must be readable by an end user in
+  `plugins/makegain/doc/human/usage.md`.
 - **Human docs are snapshots, the FR included** (owner correction,
   same session): the FR carries no amendment sections. It was rewritten
   as a current-state contract; the old text stays in git, the rulings

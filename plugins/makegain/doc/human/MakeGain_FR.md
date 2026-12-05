@@ -1,7 +1,7 @@
 # MakeGain — Functional Requirements (FR)
 
 > Product: chain-wide automatic make-gain / gain compensation plugin.
-> Working name: **MakeGain** · repo: `auto-make-gain`
+> Working name: **MakeGain** · repo: `YALP`
 >
 > This document is the contract as it stands: what the plugin must do
 > now. The reasoning, dated rulings and earlier designs live in `doc/ai/`

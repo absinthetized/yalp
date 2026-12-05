@@ -2,11 +2,16 @@
 # scripts/check-version.sh — version-truth gate (tier 1, runs first).
 #
 # WHAT: compares the three places the version number appears —
-#   1. CMakeLists.txt  project(VERSION x.y.z)   ← the single source of
-#      truth (JUCE derives JucePlugin_VersionString + bundle metadata
-#      from it, so the GUI/binary follow automatically);
-#   2. CHANGELOG.md    top "## vX.Y.Z" heading  ← the release section;
-#   3. the git tag on HEAD, when there is one   ← the owner's cut.
+#   1. plugins/<plugin>/CMakeLists.txt  project(VERSION x.y.z) ← the
+#      single source of truth (JUCE derives JucePlugin_VersionString +
+#      bundle metadata from it, so the GUI/binary follow automatically);
+#   2. plugins/<plugin>/CHANGELOG.md    top "## vX.Y.Z" heading ← the
+#      release section;
+#   3. the git tag on HEAD, when there is one                    ← the owner's cut.
+#
+# Plugin scope: this pass reads MakeGain's paths; the optional plugin
+# argument and per-plugin tag prefixes land with the release-model work
+# (PR B, doc/ai/m4-monorepo-plan.md).
 #
 # WHEN: invoked by scripts/docker-check.sh before any container starts
 # (fail fast: no 20-minute lane on a version mismatch), and by hand
@@ -25,18 +30,20 @@ set -euo pipefail
 repo_root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$repo_root"
 
+PLUGIN_DIR="plugins/makegain"
+
 # 1. CMake version. First three-component "VERSION x.y.z" after the
 #    project() call — cmake_minimum_required(VERSION 3.24) is two-
 #    component and does not match this pattern.
-cmake_ver=$(grep -m1 -oE 'VERSION [0-9]+\.[0-9]+\.[0-9]+' CMakeLists.txt \
+cmake_ver=$(grep -m1 -oE 'VERSION [0-9]+\.[0-9]+\.[0-9]+' "${PLUGIN_DIR}/CMakeLists.txt" \
             | awk '{print $2}' || true)
 if [ -z "${cmake_ver:-}" ]; then
-    echo "VERSION GATE: FAIL — cannot read project(VERSION) from CMakeLists.txt"
+    echo "VERSION GATE: FAIL — cannot read project(VERSION) from ${PLUGIN_DIR}/CMakeLists.txt"
     exit 1
 fi
 
 # 2. Top CHANGELOG section heading ("## v0.2.1").
-changelog_ver=$(grep -m1 -oE '^## v[0-9]+\.[0-9]+\.[0-9]+' CHANGELOG.md \
+changelog_ver=$(grep -m1 -oE '^## v[0-9]+\.[0-9]+\.[0-9]+' "${PLUGIN_DIR}/CHANGELOG.md" \
                 | sed 's/^## v//' || true)
 
 # 3. Tag state. --exact-match succeeds only when HEAD itself is tagged.

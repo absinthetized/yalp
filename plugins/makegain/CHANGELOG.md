@@ -6,6 +6,14 @@ and freezes the section at the tag commit. Entries carry only facts
 (what appears, changes, disappears for the *user*) — rationale and
 process live in the ledgers (`doc/ai/`), not here.
 
+## v0.3.1
+
+### Changed
+
+- The manufacturer name shown by hosts is now **yalp authors**. The
+  bundle ID and plugin codes are unchanged, so existing sessions and
+  host plugin caches keep working.
+
 ## v0.3.0
 
 ### Added

@@ -1,13 +1,19 @@
 #!/usr/bin/env bash
-# MakeGain local CI stand-in (C5 per m0-plan) — the same checks the future
+# yalp local CI stand-in (C5 per m0-plan) — the same checks the future
 # GitHub Actions matrix will run, locally:
 #   1. configure + build the platform preset
 #   2. configure + build the sanitized test preset
 #   3. run ctest on both
-# Usage: ./scripts/check-all.sh              (auto-detects platform)
-#        ./scripts/check-all.sh -v           (same, streams live output)
-#        ./scripts/check-all.sh macos ...    (explicit presets, space-separated)
-#        ./scripts/check-all.sh -v macos ...  (explicit presets, streaming)
+# Usage: ./scripts/check-all.sh                   (auto-detects platform)
+#        ./scripts/check-all.sh -v                (same, streams live output)
+#        ./scripts/check-all.sh macos ...         (explicit presets, space-separated)
+#        ./scripts/check-all.sh -v macos ...      (explicit presets, streaming)
+#        ./scripts/check-all.sh --plugin makegain (one plugin's dev target + tests)
+#
+# --plugin builds <plugin>_dev (plugin formats + tests) instead of the
+# default all-target, and scopes ctest to that plugin's namespaced tests
+# (`^<plugin>\.`). The full lane (no flag) remains what CI and the pre-PR
+# check run.
 set -u
 
 platform="$(uname -s)-$(uname -m)"
@@ -19,19 +25,23 @@ case "$platform" in
      echo "  $0 <preset> [-sanitize-variant] [more...]" >&2; exit 2 ;;
 esac
 
-# Capture mode: -v before the first preset means stream live.
-# -v may stand alone: then the platform defaults still apply, so
-# `check-all.sh -v` and `docker-check.sh -v` both mean "quiet step
-# summary, but show me the output".
+# Argument parse: -v may appear anywhere; --plugin <name> scopes the lane;
+# anything else is a preset name.
 stream=0
-if [[ "${1:-}" = "-v" ]]; then
-  stream=1
+plugin=""
+PRESETS=()
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -v)       stream=1 ;;
+    --plugin) [ $# -ge 2 ] || { echo "--plugin needs a plugin name" >&2; exit 2; }
+              plugin="$2"; shift ;;
+    -*)       echo "unknown option '$1'; usage: $0 [-v] [--plugin <name>] [preset...]" >&2
+              exit 2 ;;
+    *)        PRESETS+=("$1") ;;
+  esac
   shift
-fi
-
-if [ $# -gt 0 ]; then
-  PRESETS=("$@")
-else
+done
+if [ ${#PRESETS[@]} -eq 0 ]; then
   # shellcheck disable=SC2206
   PRESETS=(${DEFAULT_PRESETS})
 fi
@@ -70,13 +80,20 @@ run_with_capture() {
 fail=0
 for preset in "${PRESETS[@]}"; do
   dir="build/${preset}"
+  if [ -n "$plugin" ]; then
+    BUILD_CMD=(cmake --build "${dir}" --target "${plugin}_dev")
+    CTEST_CMD=(ctest --test-dir "${dir}" -R "^${plugin}\." --output-on-failure)
+  else
+    BUILD_CMD=(cmake --build "${dir}")
+    CTEST_CMD=(ctest --test-dir "${dir}" --output-on-failure)
+  fi
   run_with_capture "$preset" configure -- cmake --preset "${preset}" || {
     echo "--- configure FAILED (${preset})"; fail=1; continue
   }
-  run_with_capture "$preset" build -- cmake --build "${dir}" || {
+  run_with_capture "$preset" build -- "${BUILD_CMD[@]}" || {
     echo "--- build FAILED (${preset})"; fail=1; continue
   }
-  run_with_capture "$preset" ctest -- ctest --test-dir "${dir}" --output-on-failure || {
+  run_with_capture "$preset" ctest -- "${CTEST_CMD[@]}" || {
     echo "--- tests FAILED (${preset})"; fail=1; continue
   }
 done

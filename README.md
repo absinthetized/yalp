@@ -1,4 +1,6 @@
-# MakeGain (yalp)
+# YALP: yet another (bunch of) Linux plugins
+
+YALP is a plugin kit and monorepo; **MakeGain** is its first plugin.
 
 **MakeGain** is a DAW plugin (VST3 + CLAP + AU, JUCE/C++) that keeps your
 processing chain's loudness steady: it listens for the gain differences a
@@ -20,15 +22,15 @@ Platforms: macOS arm64, Linux aarch64 (Fedora Asahi), Linux x86_64
 
 | Level | I want to… | Go to |
 |---|---|---|
-| 1 | **use the plugin** in my DAW — load it, route it, DAW-specific quirks | [`doc/human/usage.md`](doc/human/usage.md) |
-| 2 | **install** a build I received as a bundle (unsigned) or onto a bare machine | [`doc/human/install.md`](doc/human/install.md) |
+| 1 | **use the plugin** in my DAW — load it, route it, DAW-specific quirks | [`plugins/makegain/doc/human/usage.md`](plugins/makegain/doc/human/usage.md) |
+| 2 | **install** a build I received as a bundle (unsigned) or onto a bare machine | [`plugins/makegain/doc/human/install.md`](plugins/makegain/doc/human/install.md) |
 | 3 | **build it from source** on a fresh machine | [`doc/human/build.md`](doc/human/build.md) |
 | 4 | **contribute** — assumptions, architecture, the working rhythm | [`CONTRIBUTING.md`](CONTRIBUTING.md) |
-| 5 | **read the internals** — a framework-first tour of the code (new to JUCE?) | [`doc/human/code-tour.md`](doc/human/code-tour.md) |
-| — | know what it must do — the behavioral contract | [`doc/human/MakeGain_FR.md`](doc/human/MakeGain_FR.md) |
+| 5 | **read the internals** — a framework-first tour of the code (new to JUCE?) | [`plugins/makegain/doc/human/code-tour.md`](plugins/makegain/doc/human/code-tour.md) |
+| — | know what it must do — the behavioral contract | [`plugins/makegain/doc/human/MakeGain_FR.md`](plugins/makegain/doc/human/MakeGain_FR.md) |
 
 Agent/owner process material (plans, decision registers, the visual
 grammar, release rules): [`doc/ai/`](doc/ai/) — append-only ledgers by
 design; `doc/human/` above is always the current-state snapshot.
 
-See [`CHANGELOG.md`](CHANGELOG.md) for what changed per release.
+See [`plugins/makegain/CHANGELOG.md`](plugins/makegain/CHANGELOG.md) for what changed per release.

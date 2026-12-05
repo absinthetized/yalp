@@ -1,4 +1,4 @@
-# MakeGain (auto-make-gain)
+# MakeGain (yalp)
 
 **MakeGain** is a DAW plugin (VST3 + CLAP + AU, JUCE/C++) that keeps your
 processing chain's loudness steady: it listens for the gain differences a

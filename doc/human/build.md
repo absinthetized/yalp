@@ -14,8 +14,8 @@ behavior is verified on real hosts (see [§4](#4-quick-host-verification)).
 ## 1. Clone + bootstrap (the only manual entrypoint)
 
 ```sh
-git clone <your-fork-url> auto-make-gain
-cd auto-make-gain
+git clone <your-fork-url> yalp
+cd yalp
 ./scripts/bootstrap.sh            # dry run: checks and *prints* what's missing
 ./scripts/bootstrap.sh --yes      # let it fix things
 ```

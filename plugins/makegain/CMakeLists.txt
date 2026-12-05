@@ -6,7 +6,7 @@ cmake_minimum_required(VERSION 3.24)
 # release tag (`makegain-vX.Y.Z`) is checked against it by
 # scripts/check-version.sh.
 project(MakeGain
-  VERSION 0.3.0
+  VERSION 0.3.1
   DESCRIPTION "MakeGain — chain-wide automatic make-gain plugin (AGPLv3)"
   LANGUAGES C CXX)
 

@@ -3,7 +3,8 @@
 This page is the everyday handbook: put MakeGain on your track, route the
 dry reference it needs, and read the panel. Installation of the plugin
 files is covered separately — see [`install.md`](install.md) (or
-[`build.md`](build.md) if you compile it yourself).
+[`build.md`](../../../../doc/human/build.md) if you compile it
+yourself).
 
 ## How it works for you, in one paragraph
 

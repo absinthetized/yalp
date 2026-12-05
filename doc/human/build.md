@@ -1,7 +1,8 @@
 # Build guide
 
-Everything needed to go from a fresh machine to a working MakeGain in
-your DAW. Nothing here assumes pre-installed tools.
+Everything needed to go from a fresh machine to a working plugin build
+(MakeGain is the first plugin) in your DAW. Nothing here assumes
+pre-installed tools.
 
 **How this build is validated:** the DSP is framework-free and unit-
 tested in its own lanes; the plugin builds for all three formats. Every
@@ -36,14 +37,15 @@ at the `brew install cmake ninja` command rather than silently installing.
 
 ```sh
 cmake --preset macos          # or linux-arm64 / linux-x64
-cmake --build build/<preset>
+cmake --build build/<preset>              # everything
+cmake --build build/<preset> --target makegain_dev   # one plugin + its tests
 ```
 
-Artifact locations (Release default):
+Artifact locations (Release default; one subdirectory per plugin):
 
-| Format | Artefact | Auto-installed to |
+| Format | Artefact (MakeGain) | Auto-installed to |
 |---|---|---|
-| VST3 | `build/<preset>/MakeGain_artefacts/Release/VST3/MakeGain.vst3` | `~/Library/Audio/Plug-Ins/VST3/` (macOS) |
+| VST3 | `build/<preset>/plugins/makegain/MakeGain_artefacts/Release/VST3/MakeGain.vst3` | `~/Library/Audio/Plug-Ins/VST3/` (macOS) |
 | CLAP | `.../Release/CLAP/MakeGain.clap` | `~/Library/Audio/Plug-Ins/CLAP/` (macOS) |
 | AU | `.../Release/AU/MakeGain.component` | `~/Library/Audio/Plug-Ins/Components/` (macOS) |
 
@@ -58,6 +60,7 @@ clap-juce-extensions, Catch2 v3.16.1 — pins live in
 
 ```sh
 ./scripts/check-all.sh        # default + ASan/UBSan lane, ctest both
+./scripts/check-all.sh --plugin makegain   # one plugin + its tests
 ./scripts/check-all.sh -v     # streams output live while still logging
 ```
 
@@ -67,11 +70,12 @@ the last 60 lines of the log are shown with the log path.
 `-v` streams output live. Sanitizers exist **only** in the test lane (a deliberate decision, TS §7) —
 plugin artifacts are always sanitizer-free.
 
-The **version gate** (`scripts/check-version.sh`) compares the version in
-`CMakeLists.txt` (the single source of truth), the top `CHANGELOG.md`
-section, and the git tag on HEAD when there is one. It runs as the first
-step of the Docker lanes (§8); at a tagged HEAD any mismatch fails the
-gate, on an untagged HEAD mismatches are warnings.
+The **version gate** (`scripts/check-version.sh [plugin]`) compares the
+version in the plugin's `CMakeLists.txt` (the single source of truth),
+that plugin's `CHANGELOG.md` top section, and its `<plugin>-v*` git tag
+on HEAD when there is one. With no argument it checks every plugin. It
+runs as the first step of the Docker lanes (§8); at a tagged HEAD any
+mismatch fails the gate, on an untagged HEAD mismatches are warnings.
 
 ## 4. Quick host verification
 
@@ -80,24 +84,26 @@ The pipeline's unit for "it works in a host" is the ear + the panel:
 - Load the freshly built formats in Reaper (macOS, or Asahi via the
   transfer lane of §8.1); check the editor opens, the status band reads
   standby (gray), and with `Active` engaged + a dry tap routed (see
-  [`usage.md`](usage.md)) the applied-gain readout settles near 0 dB on
-  a transparent gain stage.
+  [`usage.md`](../../plugins/makegain/doc/human/usage.md)) the
+  applied-gain readout settles near 0 dB on a transparent gain stage.
 - Re-check by ear after any substantial processor change; Host-specific
   quirks (discovery problems, exec bits) live at the end of
-  [`usage.md`](usage.md).
+  [`usage.md`](../../plugins/makegain/doc/human/usage.md).
 
 ## 5. Handling received binaries — quarantine, signing
 
 If artifacts came from another machine rather than this build, see
-[`install.md`](install.md) — including the macOS Gatekeeper/quarantine
-step for unsigned binaries and the exec-bit restore on transfer
-filesystems. (Signing/notarization is a later-milestone goal.)
+[`install.md`](../../plugins/makegain/doc/human/install.md) — including
+the macOS Gatekeeper/quarantine step for unsigned binaries and the
+exec-bit restore on transfer filesystems. (Signing/notarization is a
+later-milestone goal.)
 
 ## 6. Troubleshooting (the friction this setup actually produces)
 
 Build-environment issues belong here; **code-level gotchas** live in
 [`CONTRIBUTING.md`](../../CONTRIBUTING.md) ("coding gotchas"), and
-**host discovery problems** in [`usage.md`](usage.md).
+**host discovery problems** in
+[`usage.md`](../../plugins/makegain/doc/human/usage.md).
 
 1. **"first configure takes forever"** — JUCE is a large shallow clone +
    juceaide build; >15 min on slow links is documented expectation. On
@@ -111,7 +117,8 @@ Build-environment issues belong here; **code-level gotchas** live in
    bootstrap is idempotent; re-run to verify.
 4. **Host discovery problems after a working build** — e.g. "Ardour
    does not see the CLAP while Reaper does" — are documented in the
-   host-quirks section at the end of [`usage.md`](usage.md).
+   host-quirks section at the end of
+   [`usage.md`](../../plugins/makegain/doc/human/usage.md).
 
 ## 7. Dependency pins (what fetches at configure)
 
@@ -216,7 +223,8 @@ because the Remix's *userland* is upstream Fedora 45 — the same release
 the container is pinned to (§8). So instead of re-provisioning +
 rebuilding during a rare Tier-2 session, carry the binaries over. The
 generic install steps (folders, `.so` exec bits, host scanning) are
-exactly [`install.md`](install.md). Lane-specific discipline:
+exactly [`install.md`](../../plugins/makegain/doc/human/install.md).
+Lane-specific discipline:
 
 1. **Compatibility guard:** compare `gcc --version` container vs.
    Asahi before trusting a transfer. If the Asahi install is an *older*
@@ -228,18 +236,19 @@ exactly [`install.md`](install.md). Lane-specific discipline:
    on Asahi *before* debugging code. The native rebuild is minutes; the
    bootstrap story is already correct.
 3. **Staleness naming:** point-in-time artifacts must carry their
-   truth — name the copied folder `makegain-linux-arts-<short-sha>` so
+   truth — name the copied folder `<plugin>-linux-arts-<short-sha>` so
    "which build is on this pen?" is answerable in one glance.
 4. **Scope:** owner-to-owner transfer between his own machines only.
    The repo's distribution promise stays FR-18's *clone and build* —
    binaries never leave the owner's ecosystem as project deliverables.
 
 Staging is scripted, never hand-copied:
-`scripts/stage-linux-artifacts.sh` copies the lane output into a
-sha-named folder, refusing artifacts whose embedded build stamp does not
-match HEAD, and writes `MANIFEST.txt` + `SHA256SUMS` so the payload can
-be verified on the target. The plugin's title row shows
-`version / sha`; that stamp is the final check before a Tier-2 session.
+`scripts/stage-linux-artifacts.sh` copies a plugin's lane output into a
+sha-named folder (default `--plugin makegain`), refusing artifacts whose
+embedded build stamp does not match HEAD, and writes `MANIFEST.txt` +
+`SHA256SUMS` so the payload can be verified on the target. The plugin's
+title row shows `version / sha`; that stamp is the final check before a
+Tier-2 session.
 
 ### 8.2 Cross-arch lane: amd64 under Rosetta (`--x64`)
 

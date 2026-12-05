@@ -3,7 +3,7 @@
 // real implementation exists).
 //
 // Spec source: FR §10 (Amendment A2) + engine rows R-D1..R-D9 in
-// doc/ai/m1-plan.md. The FSM-era cases (R1–R8, R-t1..t3, training, the
+// plugins/makegain/doc/ai/m1-plan.md. The FSM-era cases (R1–R8, R-t1..t3, training, the
 // reference codec) died with that spec and are NOT re-pinned here — the
 // retired implementation lives in git history (PB1/PB2 commits).
 //

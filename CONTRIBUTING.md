@@ -1,20 +1,23 @@
-# Contributing to MakeGain
+# Contributing to YALP
 
 How the repository works if you want to propose changes — in one page.
-For the *plugin's design* go to the contract
-([`MakeGain_FR.md`](doc/human/MakeGain_FR.md)); for a line-by-line
-code walk, [`code-tour.md`](doc/human/code-tour.md).
+For MakeGain's *design* go to the contract
+([`MakeGain_FR.md`](plugins/makegain/doc/human/MakeGain_FR.md)); for a
+line-by-line code walk,
+[`code-tour.md`](plugins/makegain/doc/human/code-tour.md).
 
 ## Assumptions the codebase stands on
 
-1. **The contract is the contract.** `doc/human/MakeGain_FR.md` states
-   the behavioral requirements as they stand; a behavioral change is an
-   owner ruling that rewrites the affected requirement, never a
-   drive-by edit.
-2. **The DSP is framework-free.** All loudness/GGM logic lives in
-   `src/dsp/`, plain C++ without JUCE types, unit-tested with Catch2 in
-   its own targets. JUCE is the adapter layer (`src/plugin/`,
-   `src/ui/`), never the domain.
+1. **The contract is the contract.**
+   `plugins/makegain/doc/human/MakeGain_FR.md` states the behavioral
+   requirements as they stand; a behavioral change is an owner ruling
+   that rewrites the affected requirement, never a drive-by edit.
+2. **The DSP is framework-free.** Shared loudness/GGM logic lives in
+   `libs/dsp/`, plugin-specific DSP in `plugins/makegain/src/dsp/` —
+   plain C++ without JUCE types, unit-tested with Catch2 in its own
+   targets. JUCE is the adapter layer
+   (`plugins/makegain/src/plugin/`, `plugins/makegain/src/ui/`), never
+   the domain.
 3. **Red/green discipline.** Tests exist before the implementation that
    satisfies them: a failing-then-passing commit pair (`dsp(...)` RED /
    GREEN subjects), so every behavior lands with its proof.
@@ -38,8 +41,8 @@ declaratively where possible (`ButtonAttachment`/`SliderAttachment`/
 
 ## The working rhythm
 
-- **Work lands on branches** (`pr-<unit>`-named), unified through PRs by
-  the maintainer; nobody commits to `main` directly.
+- **Work lands on branches** (`mN-descriptor`, `fix-*`), unified through
+  PRs by the maintainer; nobody commits to `main` directly.
 - **Human-sized commits**: atomic when possible, reviewable in one
   sitting, unrelated changes never mixed. Commits on source files are
   reviewed individually against their diff.
@@ -87,5 +90,6 @@ The full collaboration contract (including the AI agent's rules:
 commit cadence, eyeball gates, docs split) is
 [`AGENTS.md`](AGENTS.md) — right beside this file; the running
 decision register is [`doc/ai/decisions.md`](doc/ai/decisions.md).
-The human docs under `doc/human/` are deliberately snapshot-only
-(rule 12) — history lives in the ledgers and git, not in them.
+The human docs (`doc/human/`, `plugins/*/doc/human/`) are deliberately
+snapshot-only (rule 12) — history lives in the ledgers and git, not in
+them.

@@ -53,9 +53,9 @@ Toolchain profile: cmake-ninja (declared in
      these metrics presume the commit size/atomicity above unchanged (they
      are the base unit; the PR sizing builds on top of it).
 5. **Session resume:** first read `README.md`, then
-   `doc/human/MakeGain_FR.md` (the contract), then
-   `doc/ai/MakeGain_TS-v0.1.md` + its decision log (§9) and session
-   backlog (§10). FRs change only by an owner ruling, never silently;
+   `plugins/makegain/doc/human/MakeGain_FR.md` (the contract), then
+   `plugins/makegain/doc/ai/MakeGain_TS-v0.1.md` + its decision log (§9) and
+   session backlog (§10). FRs change only by an owner ruling, never silently;
    the contract is rewritten in place (rule 12).
 6. **Release & branching model (owner, 2026-10-17):** from the commit that
    introduces `doc/ai/release-model.md` onward, agents never work on `main`
@@ -81,14 +81,15 @@ Toolchain profile: cmake-ninja (declared in
    - every non-obvious framework call indirection gets a short
      "what this means in framework terms" note at the call site;
    - entry-point chain (no `main()` in plugins!) is documented in-place
-     *and* in `doc/human/code-tour.md`;
+     *and* in `plugins/makegain/doc/human/code-tour.md`;
    - build-side magic (juce_add_plugin metadata, format targets) is
      annotated in `CMakeLists.txt`;
    - lifecycle contracts (which thread, what a callback may not do) are
      stated where the override appears — not assumed known;
    - no comment narrating trivia; no comment that will rot with the next
      refactor without maintenance.
-   - `doc/human/code-tour.md` is kept current **at milestone merges**
+   - `plugins/makegain/doc/human/code-tour.md` is kept current **at
+     milestone merges**
      (cadence relaxed per owner, 2026-10-19 — per-PR currency proved
      unsustainable): at a milestone's merge the file map and the
      entry-point chain must not be stale.
@@ -133,7 +134,9 @@ Toolchain profile: cmake-ninja (declared in
    progress ticks or "what changed" narration. Redundancy rule: every
    fact lives in exactly ONE doc — higher levels link down, ledgers
    reference human docs by path; human-doc restructures must keep
-   ledger references resolvable (stable section numbers or a map).
+   ledger references resolvable (stable section numbers or the map in
+   `doc/ai/README.md`). Per-plugin docs live under
+   `plugins/<plugin>/doc/` with the same human/ai split.
    **The FR contract is a human doc too (owner, 2026-11-24):** it states
    the requirements as they stand — no dated amendment sections, no
    fate/supersession tables, no "retires/replaced/no longer" narration.
@@ -175,3 +178,18 @@ Toolchain profile: cmake-ninja (declared in
    step. Logs are overwritten each run at `build/<preset>/logs/`. The
    `-v` flag streams live output while still logging. This extends
    rule 14 (check economy).
+
+## Plugin facts (pointers)
+
+MakeGain is the first plugin; its facts live with the plugin, not here.
+
+| Fact | Where |
+|---|---|
+| Behavioural contract | `plugins/makegain/doc/human/MakeGain_FR.md` |
+| User docs (usage, install, code tour) | `plugins/makegain/doc/human/` |
+| Version truth | `project(VERSION)` in `plugins/makegain/CMakeLists.txt` |
+| Release tag prefix | `makegain-v*` (`doc/ai/release-model.md`) |
+| Release table (milestone → tag) | `plugins/makegain/doc/ai/release-table.md` |
+| Host identity (frozen) | `BUNDLE_ID org.auto-make-gain.makegain`, `PLUGIN_MANUFACTURER_CODE Amkg`, `PLUGIN_CODE Mkn1` |
+| Tech spec + milestone plans | `plugins/makegain/doc/ai/` |
+| Tier-2 artifacts | `scripts/stage-linux-artifacts.sh --plugin makegain` (rule 13) |

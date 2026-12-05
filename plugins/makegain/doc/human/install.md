@@ -3,7 +3,8 @@
  Received a set of built MakeGain files (a folder or archive copied from
 another machine) and want it working in your host? This page does that.
 If you would rather compile from source, go straight to
-[`build.md`](build.md) — the sources are the distribution of record
+[`build.md`](../../../../doc/human/build.md) — the sources are the
+distribution of record
 (the project's own promise is *clone and build*; hand-carried binaries
 are an extra convenience, nothing more).
 

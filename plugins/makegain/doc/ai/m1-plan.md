@@ -367,6 +367,14 @@ commit plan approved in-chat, <10 commits ≤7 files:
 **PR-C pending gates:** owner smoke C (mac first), linux lanes (will
 rebuild fresh when docker daemon returns), pen bundle refresh at tip.
 
+**Post-M4 patch (2026-12-12, branch `fix-freeze-bypass`):** owner ruled
+that **Active is a hard bypass and wins over Freeze** — bypass ramps to
+unity even during a hold, and re-engaging returns to the captured trim
+(FR-24 amended in place). The engine's earlier "freeze dominates
+bypass" order was an implementation choice, never owner-ruled. Work:
+RED `R-F9` → GREEN policy reorder with a `frozen_hold_db_` captured at
+freeze engagement; the panel keeps Active live in every state.
+
 ## Post-PR-C backlog (owner-flagged, in priority order)
 
 1. ~~UI polish~~ → **PR-D (2026-10-25, branch `pr-d-ui-polish`)**:

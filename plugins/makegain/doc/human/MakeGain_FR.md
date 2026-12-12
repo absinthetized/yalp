@@ -119,7 +119,8 @@ Both taps are reduced to one mono sum before measurement.
 **Engagement.** With Active off the plugin passes audio at unity,
 ramping to 0 dB from wherever the applied gain currently is.
 With Active on it nulls the delta. Engagement never slams: it always
-starts from the current applied gain.
+starts from the current applied gain. Active is a hard bypass: it
+applies in every state, Freeze included.
 
 - **FR-10 Compensation clamp** — applied gain is limited to ± MaxComp dB
   (user parameter, default **16 dB**, range 0–48). While the target sits
@@ -128,11 +129,14 @@ starts from the current applied gain.
 - **FR-25 Gain ramp** — one-pole per-sample ramp; default time constant
   **50 ms**, floor 10 ms. Automation-safe, no zipper noise.
 - **FR-24 Gain freeze** — a toggle that converts the compensator into a
-  static volume adjustment: engaging Freeze locks the applied gain at
-  its current value (no evaluation, no ramping, no further gain
-  movement). Releasing restores evaluation with the ramp starting from
-  the held value — continuous, no jump. The frozen state persists with
-  the session.
+  static volume adjustment: engaging Freeze captures the applied gain at
+  its current value and, while Active is on, suspends evaluation and
+  holds that value — no chasing, no drift. Active remains a hard bypass
+  while frozen (see Engagement above): switching it off ramps the output
+  to unity, and switching it back on returns to the captured value.
+  Releasing Freeze restores evaluation with the ramp starting from the
+  current applied gain — continuous, no jump. The frozen state persists
+  with the session.
 - **FR-26 Metering high-pass** — optional, default **OFF**, corner
   **150 Hz**, range 20–400 Hz, slope fixed at 24 dB/oct (4th-order
   Butterworth). It lives in the **metering path only**, applied

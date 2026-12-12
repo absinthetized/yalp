@@ -205,6 +205,9 @@ void MakeGainEditor::MainPanel::refresh()
     //   Freeze on     -> the Mode pill locks too (FR-30): the engine
     //                    refuses a switch while frozen, so the panel must
     //                    not offer it (honest affordance).
+    // Active is NOT greyed: it is a hard bypass (owner ruling
+    // 2026-12-12) and stays usable during a hold — off ramps to unity,
+    // on returns to the held gain.
     // Component::setEnabled/setAlpha no-op cheaply on unchanged values,
     // so the poll costs nothing at steady state.
     const bool frozen = processorRef.uiFrozen();

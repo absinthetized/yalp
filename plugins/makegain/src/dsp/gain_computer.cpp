@@ -181,19 +181,21 @@ void GainComputer::evaluate() {
   // engagement — the UI shows the chain delta even while bypassed (§10.6).
   if (delta_ok) last_delta_db_ = wet_db - dry_db;
 
-  // Policy order matters (PB2e first-run lesson): the FREEZE decision
-  // dominates everything — a frozen plugin is a static volume (FR-24),
-  // even while bypassed (the Active toggle's ramp-home must not fight
-  // the lock). Evaluation above still ran so readouts stay fresh, but
-  // the ACTUATION is locked: the target is the held applied gain, and
-  // since advance_ramp converges toward a constant target the emitted
-  // value is bit-constant too (R-F1). Release re-enters the ordinary
-  // evaluation seamlessly (R-F2).
-  if (frozen_) {
-    target_db_ = applied_db_;
+  // Policy order matters (owner ruling 2026-12-12): Active is a HARD
+  // bypass, so it wins over Freeze — the bypass guarantee (off ⇒ unity)
+  // holds in every state, and the frozen hold only governs what happens
+  // while Active is on. Evaluation above still ran so readouts stay
+  // fresh, but the ACTUATION below is the whole policy:
+  //   bypassed        → target 0 dB (ramp home, FR §10.2)
+  //   frozen, engaged → target = the trim captured at freeze engagement
+  //                     (R-F1; a bypass excursion does not lose it, R-F9)
+  //   delta invalid   → target := applied (hold, R-D7)
+  //   otherwise       → null the delta (FR-10 clamp)
+  if (!engaged_) {
+    target_db_ = 0.0;              // bypass wins, freeze included
     flags_.clamped = false;
-  } else if (!engaged_) {
-    target_db_ = 0.0;              // ramp home to unity (FR §10.3)
+  } else if (frozen_) {
+    target_db_ = frozen_hold_db_;
     flags_.clamped = false;
   } else if (!delta_ok) {
     // Hold: freeze the chase exactly where the applied gain is — the
@@ -258,10 +260,11 @@ void GainComputer::set_frozen(bool frozen)
   if (frozen_ == frozen) return;
   frozen_ = frozen;
   if (frozen_) {
-    // Immediate lock: the current applied gain becomes the target right
-    // now (not at the next slot boundary) — engaging Freeze mid-slot
-    // does not wander (FR-24).
-    target_db_ = applied_db_;
+    // Capture the trim now and make it the target right away (not at
+    // the next slot boundary) — engaging Freeze mid-slot does not
+    // wander, and a later bypass excursion returns here (FR-24, R-F9).
+    frozen_hold_db_ = applied_db_;
+    target_db_ = frozen_hold_db_;
   }
 }
 

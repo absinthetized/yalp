@@ -146,10 +146,13 @@ endif()
 add_test(NAME makegain.framework COMMAND makegain_tests)
 
 # --- dev target -------------------------------------------------------------
-# juce_add_plugin does not include the CLAP bundle in the plugin target;
-# depend on both format targets plus the tests so one name builds the
-# plugin's whole dev lane (`cmake --build <dir> --target makegain_dev`).
+# juce_add_plugin's per-format targets are separate (MakeGain is the shared
+# code only; MakeGain_VST3 / MakeGain_AU / MakeGain_CLAP build and copy the
+# bundles), so the dev target must name every format the users install —
+# otherwise `check-all.sh --plugin makegain` leaves stale VST3/AU copies in
+# the plugin folders. Tests ride along so one name builds the whole dev lane
+# (`cmake --build <dir> --target makegain_dev`).
 add_custom_target(makegain_dev
-  DEPENDS MakeGain MakeGain_CLAP makegain_tests)
+  DEPENDS MakeGain MakeGain_AU MakeGain_VST3 MakeGain_CLAP makegain_tests)
 
 kit_apply_warnings(MakeGain)

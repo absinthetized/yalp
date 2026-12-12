@@ -6,6 +6,15 @@ and freezes the section at the tag commit. Entries carry only facts
 (what appears, changes, disappears for the *user*) — rationale and
 process live in the ledgers (`doc/ai/`), not here.
 
+## Unreleased
+
+### Fixed
+
+- **Active is a hard bypass under Freeze**: switching Active off during a
+  hold ramps the gain to unity, and switching it back on returns to the
+  held gain. The status line states the bypassed hold
+  (`FROZEN - bypassed at unity (Active restores)`).
+
 ## v0.3.1
 
 ### Changed

@@ -6,13 +6,7 @@ and freezes the section at the tag commit. Entries carry only facts
 (what appears, changes, disappears for the *user*) — rationale and
 process live in the ledgers (`doc/ai/`), not here.
 
-## v0.3.1
-
-### Changed
-
-- The manufacturer name shown by hosts is now **yalp authors**. The
-  bundle ID and plugin codes are unchanged, so existing sessions and
-  host plugin caches keep working.
+## v0.3.2
 
 ### Fixed
 
@@ -20,6 +14,14 @@ process live in the ledgers (`doc/ai/`), not here.
   hold ramps the gain to unity, and switching it back on returns to the
   held gain. The status line states the bypassed hold
   (`FROZEN - bypassed at unity (Active restores)`).
+
+## v0.3.1
+
+### Changed
+
+- The manufacturer name shown by hosts is now **yalp authors**. The
+  bundle ID and plugin codes are unchanged, so existing sessions and
+  host plugin caches keep working.
 
 ## v0.3.0
 

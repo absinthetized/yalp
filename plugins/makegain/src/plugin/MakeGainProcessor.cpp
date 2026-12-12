@@ -364,10 +364,13 @@ const juce::String MakeGainProcessor::statusLine() const
     if (machine == nullptr)
         return "standby - compensation engages when Active is on";
 
-    // FR-24: a frozen plugin IS a static trimmer - the status must say
-    // so first (the lock dominates the A2 flag hierarchy).
+    // FR-24: a frozen plugin IS a static trimmer — but Active is a hard
+    // bypass (owner ruling 2026-12-12), so under a hold with Active off
+    // the output is unity and the status must say that instead.
     if (uiFrozen_.load())
-        return "GAIN FROZEN - static held level (release to resume)";
+        return activeParam->load() <= 0.5f
+                   ? "FROZEN - bypassed at unity (Active restores)"
+                   : "GAIN FROZEN - static held level (release to resume)";
 
     if (activeParam->load() <= 0.5f)
         return "standby - compensation engages when Active is on";

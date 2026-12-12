@@ -80,9 +80,13 @@ class GainComputer {
   void set_engaged(bool engaged);
 
   // -- A3 (PR-C) engine surfaces (FR-23/24/26), spec'ed by tests
-  // R-F1..R-F8:
-  //   set_frozen:       locks the applied gain; meters stay fed so the
-  //                     release re-targets seamlessly from the held value
+  // R-F1..R-F9:
+  //   set_frozen:       captures the applied gain as the held trim; while
+  //                     Active is on the output is a static trim, but
+  //                     Active's hard bypass still ramps to unity during
+  //                     a hold (FR-24, R-F9). Meters stay fed so a
+  //                     release re-targets seamlessly from the current
+  //                     applied gain.
   //   set_meter_hp:     metering-path high-pass (both taps), coefficients
   //                     allocation-free; cache-compared per call
   //   wet/dry loudness: per-tap readouts captured at each slot evaluation
@@ -166,6 +170,11 @@ class GainComputer {
   // tap (direct-form II transposed); both taps share the coefficients but
   // carry independent state, so equal inputs stay bitwise equal (R-F7).
   bool frozen_ = false;
+  // The trim Freeze captured at engagement. While frozen the target is
+  // this constant, not the live applied gain, so a bypass excursion
+  // (Active off → unity) still returns to the captured trim when Active
+  // comes back on (FR-24, R-F9).
+  double frozen_hold_db_ = 0.0;
   bool meter_hp_enabled_ = false;
   double meter_hp_hz_ = 150.0;
 

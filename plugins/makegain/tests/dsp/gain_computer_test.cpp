@@ -30,6 +30,8 @@
 //   R-F2  unfreeze is continuous: no jump, ramp resumes from held value
 //   R-F5..F8 metering HP: −3 dB at cutoff, 24 dB/oct slope, null
 //         invariant under the filter, off = the A2 engine unchanged
+//   R-F9  Active is a hard bypass: off under Freeze ramps to unity; on
+//         again returns to the captured trim (bypass wins over freeze)
 //
 //   R-G1  Fast converges a chain edit inside 200 ms (Smooth does not)
 //   R-G2  floor rule: Fast corner = max(HP, 80) with 80 when off;
@@ -525,6 +527,54 @@ TEST_CASE("gain computer: unfreeze resumes from the held value (R-F2)") {
   CHECK(post[0] == Approx(held.back()).margin(1e-6));
   const double later = g.applied_gain_db();
   CHECK(later > settled + 1.0);                // resumed toward ~+12
+}
+
+// R-F9 (owner ruling 2026-12-12) — Active is a hard bypass, so it wins
+// over the Freeze lock: switching it off during a hold ramps the output
+// to unity, and switching it back on returns to the captured trim
+// without resuming evaluation. The hold itself stays engaged throughout.
+TEST_CASE("gain computer: Active bypass works under freeze (R-F9)") {
+  const std::size_t n = seconds(6.0);
+  std::vector<float> dry = sine_1k(0.0, n);
+  std::vector<float> wet = sine_1k(6.02, n);   // wet louder → −6 dB
+  dsp::GainComputer g = smooth_engine();
+  g.set_ramp_tc(0.01);
+  g.set_engaged(true);
+
+  std::vector<float> pre;
+  feed(g, wet, dry, pre, {7u, 1u, 479u, 13u});
+  const double settled = g.applied_gain_db();
+  CHECK(settled == Approx(-6.0).margin(0.05));
+
+  g.set_frozen(true);
+  CHECK(g.frozen());
+
+  // Bypass during the hold: the output ramps to unity, not to the held
+  // trim — and the freeze state is still on.
+  g.set_engaged(false);
+  std::vector<float> wet_tail(wet.end() - seconds(2.0), wet.end());
+  std::vector<float> dry_tail(dry.end() - seconds(2.0), dry.end());
+  std::vector<float> bypass;
+  feed(g, wet_tail, dry_tail, bypass, {479u, 13u});
+  CHECK(g.frozen());
+  CHECK(g.applied_gain_db() == Approx(0.0).margin(0.01));
+
+  // Re-engage during the hold: back to the captured trim.
+  g.set_engaged(true);
+  std::vector<float> back;
+  feed(g, wet_tail, dry_tail, back, {479u, 13u});
+  CHECK(g.frozen());
+  CHECK(g.applied_gain_db() == Approx(settled).margin(0.01));
+
+  // Evaluation is still suspended: a content change under the hold does
+  // not move the trim.
+  std::vector<float> wet_changed = sine_1k(-12.0, seconds(2.0));
+  std::vector<float> dry_changed(dry_tail.end() - wet_changed.size(),
+                                 dry_tail.end());
+  std::vector<float> held;
+  feed(g, wet_changed, dry_changed, held, {479u, 13u});
+  for (const float v : held)
+    CHECK(v == Approx(settled).margin(1e-6));
 }
 
 // R-F5 — metering HP at its own cutoff: −3 dB insertion (Butterworth

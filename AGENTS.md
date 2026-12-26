@@ -178,6 +178,20 @@ Toolchain profile: cmake-ninja (declared in
    step. Logs are overwritten each run at `build/<preset>/logs/`. The
    `-v` flag streams live output while still logging. This extends
    rule 14 (check economy).
+16. **New-plugin workflow: FR → TS → implementation (owner, 2026-12-26):**
+   a new plugin in `plugins/<name>/` moves through three stages, each in
+   its own fresh session and on its own branch (naming per
+   `doc/ai/release-model.md`): (1) functional requirements + UX/UI —
+   interview mode, deliverable
+   `plugins/<plugin>/doc/human/<Plugin>_FR.md`; (2) technical
+   specification — interview mode, reuse-first with mandatory
+   attribution, deliverable
+   `plugins/<plugin>/doc/ai/<Plugin>_TS-v0.1.md`; (3) implementation
+   milestone by milestone, each a fresh session with its own
+   `mN-plan.md`, as MakeGain was built. In stages 1–2 the agent keeps
+   asking until the owner says stop; no stage starts before the previous
+   deliverable is merged, and no code is written before the TS is
+   frozen. Procedure: `.opencode/skills/plugin-kit/SKILL.md` §New plugin.
 
 ## Plugin facts (pointers)
 

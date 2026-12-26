@@ -92,9 +92,9 @@ enabled) bends peaks, the Clipper (when enabled) clips the tallest spikes
 at its fixed ceiling, and the Limiter catches what remains at its ceiling.
 Side Trim adjusts width without touching the mono sum. Section-level moves
 are available through host automation of Global Gain, Side Trim and
-Waveshaper Steepness. For printing, the limiter mode and ceiling are set
-per session (Peak or True Peak; ceiling 0 to −3 dBFS). Host bypass is the
-full A/B bypass.
+Waveshaper Steepness. For printing, the limiter mode, ceiling and release
+are set per session (Peak or True Peak; ceiling 0 to −3 dBFS; release
+10 ms to 1000 ms). Host bypass is the full A/B bypass.
 
 ---
 
@@ -114,7 +114,7 @@ full A/B bypass.
   Limiter. No internal global bypass control exists.
 - **FR-11 Default state** — Global Gain 0 dB; Side Trim 0 dB; Waveshaper
   OFF, Steepness 0%; Clipper OFF; Limiter Mode Peak; Limiter Ceiling
-  0 dBFS; Limiter Link 100%; panel zoom 100%.
+  0 dBFS; Limiter Link 100%; Limiter Release 100 ms; panel zoom 100%.
 - **FR-20 Stage identity** — a switched-off Waveshaper or Clipper produces
   output bit-exact with its input (no gain, curve, filtering, latency or
   other processing).
@@ -129,8 +129,9 @@ Parameter summary:
 | Waveshaper Steepness | 0 … 100 % | 0 % | yes | 0 % = identity (FR-15, FR-16) |
 | Clipper enable | OFF / ON | OFF | no | Checkbox; fixed ceiling −0.1 dBFS (FR-17) |
 | Limiter Mode | Peak / True Peak | Peak | no | Two-state modality (FR-18) |
-| Limiter Ceiling | 0 … −3 dBFS | 0 dBFS | no | True-peak ceiling in True Peak mode (FR-18) |
+| Limiter Ceiling | 0 … −3 dBFS | 0 dBFS | no | Limiter threshold and output ceiling (FR-18) |
 | Limiter Link | 0 … 100 % | 100 % | yes | Limiter channel link (FR-19) |
+| Limiter Release | 10 … 1000 ms (log) | 100 ms | no | Limiter gain-release time (FR-18) |
 | Panel zoom | 75 / 100 / 125 / 150 / 200 % | 100 % | no | UI-only (FR-29) |
 
 ### 10.2 Stages
@@ -166,18 +167,21 @@ Parameter summary:
   Steepness down to 0 % (exact identity) rather than expecting the enable
   checkbox to switch automatically.
 - **FR-16 Waveshaper curve** — one family of continuous, monotone,
-  memoryless saturating curves parameterised only by Steepness. Audible
-  goal: raise density/loudness by smoothly rounding and bending waveform
-  peaks — nearly transparent at low Steepness, obvious saturation at high
-  Steepness — without gating, expanding or quietening low-level content
-  and without turning into a hard square/step at the top of its range.
-  Invariants: silence maps to silence; +0 dBFS maps to +0 dBFS; 0 % is
-  exact linear identity; increasing Steepness deforms the curve
-  continuously without folds, overshoot, hard corners or cliffs. The exact
-  curve family (a normalised tanh-like saturating curve is a candidate) is
-  a technical specification item; harmonic generation is a consequence of
-  the shaping, not a colour feature, and there are no tone, curve or bias
-  controls.
+  odd-symmetric, memoryless saturating curves parameterised only by
+  Steepness. Audible goal: raise density/loudness by smoothly rounding
+  and bending waveform peaks — nearly transparent at low Steepness,
+  obvious saturation at high Steepness — without gating, expanding or
+  quietening low-level content and without turning into a hard square or
+  step at the top of its range. Invariants: silence maps to silence;
+  +0 dBFS maps to +0 dBFS; 0 % is exact linear identity; increasing
+  Steepness deforms the curve continuously without folds, overshoot, hard
+  corners or cliffs; no DC bias exists. Above +0 dBFS the curve keeps
+  bending: output stays above +0 dBFS and rises monotonically toward a
+  finite ceiling above 0 dBFS — +3 dBFS at 100 % Steepness, higher at
+  lower Steepness, unbounded at 0 % — so headroom above zero survives
+  into the Clipper. The exact curve family is a technical specification
+  item; harmonic generation is a consequence of the shaping, not a colour
+  feature, and there are no tone, curve or bias controls.
 - **FR-17 Clipper** — optional (checkbox, default OFF), with no user
   control beyond on/off. It is a soft clipper at a fixed ceiling of
   **−0.1 dBFS** with a tiny fixed knee: below the knee region the signal
@@ -188,14 +192,18 @@ Parameter summary:
   that the stage behaves as a clipper, not as a saturator or limiter (it
   does not bend signal well below the ceiling), and its width is not a
   user parameter. Processing is memoryless per-sample, per channel.
-- **FR-18 Limiter mode and ceiling** — always in the path. **Mode** is a
-  two-state modality: **Peak** (default, sample-peak limiting) or
-  **True Peak** (inter-sample-aware limiting). **Ceiling** is continuous
-  over **0 … −3 dBFS**, default **0 dBFS**. Peak mode keeps sample peaks
-  at or below the ceiling; True Peak mode keeps inter-sample true peaks
-  at or below the ceiling. No other limiter character controls exist;
-  detector/oversampling details are technical specification items. Mode
-  and ceiling are not automatable.
+- **FR-18 Limiter mode, ceiling and release** — always in the path.
+  **Mode** is a two-state modality: **Peak** (default, sample-peak
+  limiting) or **True Peak** (inter-sample-aware limiting). **Ceiling**
+  is continuous over **0 … −3 dBFS**, default **0 dBFS**, and is also the
+  limiter threshold: signals at or below the ceiling pass unchanged,
+  above it gain reduction holds sample peaks (Peak mode) or inter-sample
+  true peaks (True Peak mode) at or below the ceiling. **Release** is
+  continuous over **10 … 1000 ms** (logarithmic), default **100 ms**, and
+  sets how fast gain reduction recovers after peaks fall below the
+  ceiling. Attack/lookahead, detector and oversampling details are
+  technical specification items. No other limiter character controls
+  exist; mode, ceiling and release are not automatable.
 - **FR-19 Limiter channel link** — continuous **0–100 %**, default
   **100 %**. At 100 % gain reduction is fully shared between channels
   (stereo-linked, image stays put); at 0 % the channels limit
@@ -210,9 +218,9 @@ Parameter summary:
 - **FR-21 Automatable controls** — **Global Gain**, **Side Trim**,
   **Waveshaper Steepness** and **Limiter Link** are automatable. Every
   other parameter is UI-only and non-automatable: Waveshaper enable,
-  Clipper enable, Limiter Mode, Limiter Ceiling, panel zoom. Each
-  automatable control carries the amber ring (one ring per automatable
-  control; four rings in the panel).
+  Clipper enable, Limiter Mode, Limiter Ceiling, Limiter Release, panel
+  zoom. Each automatable control carries the amber ring (one ring per
+  automatable control; four rings in the panel).
 
 ### 10.4 Channel layouts
 

@@ -250,7 +250,8 @@ Linux). Format and platform standing is FR-5/FR-6.
   slate means off/rest; ice is unused (no hold state exists); red is
   reserved for faults and never marks clipping or limiting (both are
   intentional here). Captions are title case, units keep native casing,
-  drawn strings are plain ASCII.
+  drawn strings are plain ASCII. The pre-shaper over-0 lamp (FR-31) is the
+  fault-colour use on this panel.
 - **FR-25 Clipper metering** — two real-time readouts on the Clipper
   stage, neither latched nor reset-based: (a) a **clip-duty bar** hanging
   downward from the top, 0–100 %, showing the fraction of samples clipped
@@ -280,6 +281,19 @@ Linux). Format and platform standing is FR-5/FR-6.
   persists with the session.
 - **FR-30 No plots** — no transfer-curve, clipping, pumping, scope,
   spectrum or history plots exist in the panel.
+- **FR-31 Pre-shaper over-0 lamp** — a single lamp sits in the Waveshaper
+  column, anchored to its input (left) edge so it reads as a warning about
+  the stages before it. It monitors sample peaks immediately after Global
+  Gain and Side Trim, on the decoded L/R channels (mono: the single
+  channel), and lights on any sample with `|x| > 0 dBFS` (exactly 0 dBFS
+  does not trip it). It is armed only while the Waveshaper is enabled;
+  with the Waveshaper OFF it is greyed/off. The lamp is red (the grammar's
+  fault colour), captioned `Over 0 dB` with the action hint
+  `Lower Gain/Side`, making clear the fix is upstream gain staging —
+  Global Gain and/or Side Trim — not a control inside the Waveshaper. It
+  stays lit for ~500 ms after the last over (auto-release, no click reset,
+  no latch) and has no numeric or bar readout. The detector is
+  feed-forward only and never alters the audio.
 
 ---
 
@@ -333,7 +347,8 @@ one and records its decision in its decision log.
   and CPU cost on target hardware.
 - **Metering mechanics** — exact rolling-window length for clip duty and
   the real-time clip-depth / peak-reduction readout, peak-meter
-  ballistics and hold, and the lock-free audio-to-UI transport.
+  ballistics and hold, the pre-shaper over-0 lamp hold (~500 ms) and
+  its UI transport, and the lock-free audio-to-UI transport.
 - **Host identity and parameter plumbing** — bundle ID
   (`org.yalp.tryhard`), manufacturer code, plugin code, parameter IDs and
   names, state serialisation version, automation smoothing/interpolation.

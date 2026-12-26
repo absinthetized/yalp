@@ -28,6 +28,14 @@ No double-coding: the same hue may appear in two widget layers only when
 the meaning is the same (green = "this is active" in a pill and in the
 status light are the same statement).
 
+**Plugin signature palette.** Each plugin carries one signature accent
+hue for non-semantic panel chrome (title, panel framing, hover/focus
+styling) so plugins read as a family with distinct identities. The
+signature hue is never state-bearing and never substitutes for a state
+color. MakeGain uses its blue-on-dark family; TryHard uses violet
+(`#9b7ede`) on the shared dark base; state colors above keep their fixed
+meanings in every plugin.
+
 ## 2. Control taxonomy — skin follows the control's NATURE
 
 Pick the skin by what the control *is*, not by which row it happens to

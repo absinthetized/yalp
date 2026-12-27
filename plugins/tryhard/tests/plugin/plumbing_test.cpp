@@ -274,11 +274,21 @@ TEST_CASE ("state: version 1 round-trips all ten parameters", "[state]")
     REQUIRE (xml->hasAttribute ("stateVersion"));
     CHECK (xml->getIntAttribute ("stateVersion") == 1);
     REQUIRE (xml->getNumChildElements() == 10);
-    for (const auto* id : kIds)
+    // APVTS serializes each parameter as a PARAM child with an `id`
+    // property and a `value` property (TS §5 state v1 shape). APVTS
+    // inserts children in sorted std::map order, so match by id rather
+    // than relying on order.
+    juce::StringArray savedIds;
+    for (int i = 0; i < xml->getNumChildElements(); ++i)
     {
-        const auto* child = xml->getChildByName (id);
+        const auto* child = xml->getChildElement (i);
         REQUIRE (child != nullptr);
+        CHECK (child->getTagName() == "PARAM");
+        CHECK (child->hasAttribute ("value"));
+        savedIds.add (child->getStringAttribute ("id"));
     }
+    for (const auto* id : kIds)
+        CHECK (savedIds.contains (id));
 
     TryHardProcessor restored;
     restored.setStateInformation (blob.getData(),

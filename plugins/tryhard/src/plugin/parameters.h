@@ -3,8 +3,8 @@
 //
 // parameters.h — TryHard's single parameter-ID table and APVTS layout.
 //
-// The full table lands with the GREEN commit of TryHard M0; this RED
-// scaffold declares the layout entry point the processor and tests use.
+// The processor owns the resulting AudioProcessorValueTreeState; tests
+// and the editor look parameters up by the IDs defined in parameters.cpp.
 #pragma once
 
 #include <juce_audio_processors/juce_audio_processors.h>

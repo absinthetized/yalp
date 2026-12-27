@@ -36,8 +36,12 @@ void TryHardProcessor::processBlock (juce::AudioBuffer<float>&, juce::MidiBuffer
 void TryHardProcessor::processBlockBypassed (juce::AudioBuffer<float>& buffer,
                                              juce::MidiBuffer&)
 {
-    // M0 RED stub: the bit-exact host-bypass copy is not implemented yet.
-    buffer.clear();
+    // FR-10: host bypass is bit-exact. Because TryHard has one same-size
+    // main input and output bus, JUCE hands processBlockBypassed a single
+    // in-place buffer whose samples already are the input. Leaving it
+    // untouched is therefore the exact copy: no stage, limiter, resampler,
+    // clamp or meter update runs on these samples.
+    juce::ignoreUnused (buffer);
 }
 
 juce::AudioProcessorEditor* TryHardProcessor::createEditor()
@@ -45,27 +49,49 @@ juce::AudioProcessorEditor* TryHardProcessor::createEditor()
     return new TryHardEditor (*this);
 }
 
-bool TryHardProcessor::isBusesLayoutSupported (const BusesLayout&) const
+bool TryHardProcessor::isBusesLayoutSupported (const BusesLayout& layouts) const
 {
-    // M0 RED stub: bus layout rules are not implemented yet.
-    return false;
+    // FR-22: one main input and one main output only; aux/sidechain and
+    // MIDI buses do not exist in this plugin. Accept mono -> mono and
+    // stereo -> stereo, reject mixed or other channel sets.
+    if (layouts.inputBuses.size() != 1 || layouts.outputBuses.size() != 1)
+        return false;
+
+    const auto& input = layouts.inputBuses.getReference (0);
+    const auto& output = layouts.outputBuses.getReference (0);
+
+    const bool mono = input == juce::AudioChannelSet::mono()
+                   && output == juce::AudioChannelSet::mono();
+    const bool stereo = input == juce::AudioChannelSet::stereo()
+                     && output == juce::AudioChannelSet::stereo();
+    return mono || stereo;
 }
 
 juce::String TryHardProcessor::getBuildStamp()
 {
-    // M0 RED stub: build-stamp formatting is not implemented yet.
-    return {};
+    // Version truth comes from CMake's project(TryHard VERSION ...), which
+    // juce_add_plugin exposes as JucePlugin_VersionString; the sha is the
+    // CMake build stamp (or "unknown" outside a git checkout).
+    return juce::String ("TryHard v") + JucePlugin_VersionString
+         + " / " + juce::String (TRYHARD_BUILD_SHA);
 }
 
 void TryHardProcessor::getStateInformation (juce::MemoryBlock& destData)
 {
-    // M0 RED stub: state codec not implemented yet.
-    destData.reset();
+    // copyState() is a thread-safe snapshot of the APVTS parameter tree;
+    // state::encode stamps stateVersion = 1 and serializes it (TS §5).
+    destData = tryhard::state::encode (apvts.copyState());
 }
 
-void TryHardProcessor::setStateInformation (const void*, int)
+void TryHardProcessor::setStateInformation (const void* data, int sizeInBytes)
 {
-    // M0 RED stub: state codec not implemented yet.
+    // All-or-nothing: decode validates the blob and version before we
+    // touch the live APVTS, so malformed/unknown blobs leave parameters
+    // exactly as they are (FR-3). replaceState applies all stored
+    // parameters, including zoom.
+    juce::ValueTree restored;
+    if (tryhard::state::decode (data, sizeInBytes, restored))
+        apvts.replaceState (restored);
 }
 
 // ---------------------------------------------------------------------------

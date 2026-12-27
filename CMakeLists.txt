@@ -56,3 +56,4 @@ enable_testing()
 
 add_subdirectory(libs/dsp)
 add_subdirectory(plugins/makegain)
+add_subdirectory(plugins/tryhard)

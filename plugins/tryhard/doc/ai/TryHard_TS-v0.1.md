@@ -274,6 +274,21 @@ at 0 %, quiet lift, +0 dBFS at +0 dBFS, +3 dBFS asymptote at 100 %,
 monotone and C1. No citation is claimed for the family as a whole; the
 derivation is this document.
 
+**References (building blocks; carried into the human doc at M2):**
+
+1. D. Giannoulis, M. Massberg, J. D. Reiss, "Digital Dynamic Range
+   Compressor Design — A Tutorial and Analysis," *Journal of the Audio
+   Engineering Society*, vol. 60, no. 6, pp. 399–408, 2012. (Exponential
+   soft-knee / gain-computer curves.)
+2. U. Zölzer (ed.), *DAFX: Digital Audio Effects*, 2nd ed., Wiley, 2011,
+   ISBN 978-0-470-66599-2. (Waveshaping and saturation nonlinearities.)
+3. J. O. Smith III, *Introduction to Digital Filters with Audio
+   Applications* and *Physical Audio Signal Processing*, CCRMA online
+   books, <https://ccrma.stanford.edu/~jos/>. (One-pole smoothing and
+   stable filter forms.)
+4. ISO/IEC 9899 (C standard library, `expm1`), for the cancellation-free
+   `expm1` evaluation used above.
+
 Constants:
 
 ```
@@ -369,7 +384,10 @@ Properties proved/checked by tests (§7):
 - **Human doc:** `plugins/tryhard/doc/human/waveshaper.md` is an M2
   deliverable: explains the curve's audible shape (mid lift, quiet
   nearly untouched, above-0 headroom), the closed-form formula and its
-  invariants for a human reader. This TS remains the normative source.
+  invariants for a human reader, and carries a "Sources and inspiration"
+  section reproducing the reference list above (authors, publications,
+  links) and stating that the curve family itself is original. This TS
+  remains the normative source.
 
 ### 3.4 Clipper (FR-17, FR-25)
 

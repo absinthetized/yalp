@@ -43,10 +43,10 @@ stages, no panel, no meters.
   no internal bypass control, `getBypassParameter() == nullptr` (FR-10).
 - Test scaffold: Catch2 `tryhard_tests` (JUCE-free placeholder) and
   `tryhard_plugin_tests` (JUCE-linked plumbing tests); ctest names
-  `tryhard.framework`, `tryhard.parameters`, `tryhard.state`,
-  `tryhard.buses`, `tryhard.bypass`; `tryhard_dev` builds all three
-  formats + both test targets; `scripts/check-all.sh --plugin tryhard`
-  selects the lane.
+  `tryhard.framework`, `tryhard.identity`, `tryhard.parameters`,
+  `tryhard.state`, `tryhard.buses`, `tryhard.bypass`; `tryhard_dev` builds
+  all three formats + both test targets;
+  `scripts/check-all.sh --plugin tryhard` selects the lane.
 - SPDX `AGPL-3.0-or-later` headers on every new source, header, test and
   CMake file; root AGPLv3 licence notice referenced in the docs.
 - Initial docs: `plugins/tryhard/CHANGELOG.md` (`## v0.1.0`),
@@ -112,6 +112,19 @@ and tolerance-based for float values.
    `lim_ceiling` 0, `lim_release` 100, `lim_link` 100, `zoom` 1.
 7. Automation flags: only `global_gain`, `side_trim`, `ws_steepness`,
    `lim_link` are automatable; the other six are not.
+8. Parameter types: six `AudioParameterFloat` (`global_gain`,
+   `side_trim`, `ws_steepness`, `lim_ceiling`, `lim_release`,
+   `lim_link`), two `AudioParameterBool` (`ws_enable`, `clip_enable`),
+   two `AudioParameterChoice` (`lim_mode`, `zoom`) — same count check
+   from owner review: the toggles cannot be plain 0–1 floats.
+
+**`tryhard.identity`** (`tests/plugin/plumbing_test.cpp`):
+
+1. `getName() == "TryHard"`, `hasEditor() == true`, no MIDI, no tail,
+   one program.
+2. `TryHardProcessor::getBuildStamp()` has the shape
+   `TryHard v<version> / <sha>` (non-empty stamp, `" / "` separator,
+   non-empty sha part).
 
 **`tryhard.state`** (`tests/plugin/plumbing_test.cpp`):
 
@@ -119,17 +132,21 @@ and tolerance-based for float values.
    `getStateInformation`, load the blob into a fresh processor, assert
    all ten values match; the saved XML root has `stateVersion = 1` and
    only parameter children (ten children).
-2. Default state round-trips unchanged.
-3. Unknown version (`stateVersion = 2`), missing `stateVersion` and
-   garbage/non-XML blobs are ignored: the processor retains every current
-   parameter value.
+2. Default state resets a non-default target: fill a processor with
+   non-default values, load the default blob, assert all ten return to
+   their defaults.
+3. Unknown version (`stateVersion = 2`), missing `stateVersion`, a valid
+   XML tree with a wrong root tag (`NOT_STATE`) and garbage/non-XML
+   blobs are ignored: the processor retains every current parameter
+   value.
 
 **`tryhard.buses`** (`tests/plugin/buses_bypass_test.cpp`):
 
 1. One input bus (`Input`) and one output bus (`Output`), both stereo by
    default.
 2. `isBusesLayoutSupported`: mono→mono true, stereo→stereo true;
-   mono→stereo, stereo→mono, 5.1→5.1 and no-input/no-output false.
+   mono→stereo, stereo→mono, 5.1→5.1, disabled bus and no-bus layouts
+   false.
 3. No aux/sidechain buses exist.
 
 **`tryhard.bypass`** (`tests/plugin/buses_bypass_test.cpp`):
@@ -139,19 +156,29 @@ and tolerance-based for float values.
 2. For mono and stereo buffers filled with deterministic arbitrary float
    bit patterns (including ±0, subnormal, large and normal musical
    values), `processBlockBypassed` leaves every input sample bit-exact
-   in the output buffer (compared as raw 32-bit patterns, not
-   `==`).
+   in the output buffer (compared as raw 32-bit patterns, not `==`).
+   Layout failure in the RED scaffold is non-fatal so the bit-exact
+   check still runs and fails in RED.
+3. M0 pass-through: `processBlock` leaves the same buffers untouched
+   until M1 adds DSP stages.
 
 **`tryhard.framework`** (`tests/dsp/framework_sanity.cpp`): Catch2
 placeholder proving the JUCE-free target and sanitizer lane run.
+
+**Conscious manual coverage gaps:** bundle metadata (`BUNDLE_ID`,
+manufacturer code `Yalp`, plugin code `TryH`, CLAP ID/features) and the
+compiled build stamp in the binaries are verified by `strings`/plist
+checks and the owner's host load; the editor's visual stamp rendering is
+checked in the host. `getName()` and the build-stamp string itself are
+covered by `tryhard.identity` to catch CMake/define typos early.
 
 ## Commit breakdown
 
 | # | Commit | Contents | Checkpoint |
 |---|---|---|---|
 | C1 | `docs: TryHard M0 implementation plan` | this file only (docs-only) | owner approves this plan before any source edit |
-| C2 | `tryhard: RED — M0 plumbing tests and compiling scaffold` | root `CMakeLists.txt` subdir; `plugins/tryhard/CMakeLists.txt`; compiling stubs for parameters/state/processor/editor; `tests/dsp/framework_sanity.cpp`; `tests/plugin/plumbing_test.cpp`; `tests/plugin/buses_bypass_test.cpp`; SPDX headers | build succeeds; `tryhard.framework` passes; `tryhard.parameters`, `tryhard.state`, `tryhard.buses`, `tryhard.bypass` fail as expected (failing summary/output quoted in the commit message) |
-| C3 | `tryhard: GREEN — identity, parameter table, state v1, buses, host bypass` | real `parameters`, `state`, `TryHardProcessor` implementation; editor shell; same tests pass | `./scripts/check-all.sh --plugin tryhard` (`macos` + `macos-sanitize`) ALL GREEN, five `tryhard.*` ctest entries pass; built bundles present at the documented artifact paths with identity strings visible |
+| C2 | `tryhard: RED — M0 plumbing tests and compiling scaffold` | root `CMakeLists.txt` subdir; `plugins/tryhard/CMakeLists.txt`; compiling stubs for parameters/state/processor/editor; `tests/dsp/framework_sanity.cpp`; `tests/plugin/plumbing_test.cpp`; `tests/plugin/buses_bypass_test.cpp`; SPDX headers | build succeeds; `tryhard.framework` passes; `tryhard.identity`, `tryhard.parameters`, `tryhard.state`, `tryhard.buses`, `tryhard.bypass` fail as expected (failing summary/output quoted in the commit message) |
+| C3 | `tryhard: GREEN — identity, parameter table, state v1, buses, host bypass` | real `parameters`, `state`, `TryHardProcessor` implementation; editor shell; same tests pass | `./scripts/check-all.sh --plugin tryhard` (`macos` + `macos-sanitize`) ALL GREEN, six `tryhard.*` ctest entries pass; built bundles present at the documented artifact paths with identity strings visible |
 | C4 | `docs: TryHard M0 docs — CHANGELOG, release table, code tour, docs map` | `CHANGELOG.md` v0.1.0; `doc/ai/release-table.md`; `doc/human/code-tour.md`; root `README.md`, `doc/ai/README.md`, `doc/human/build.md` pointers (snapshot hygiene scan over human-doc diff) | `./scripts/check-version.sh tryhard` OK; `./scripts/check-all.sh --plugin tryhard` still ALL GREEN; human-doc diff scanned for history markers |
 
 ## Checkpoints / commands

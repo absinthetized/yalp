@@ -131,6 +131,56 @@ Every future import adds a row here before the code lands:
 | Source | Version/commit | Files | Licence | Copyright holder | Local copy |
 |---|---|---|---|---|---|
 
+### 2.5 Study findings and reuse decision (2026-12-27)
+
+Source study performed on local clones; **no third-party code is reused
+verbatim in v0.1** (the §2.4 table stays empty). Both projects are cited
+as inspiration/reference in the repository `README.md`.
+
+- **LSP limiter** — `lsp-plugins/lsp-plugins-limiter` @ `74fee388`
+  (Release 1.0.39, 2026-12-20; `src/main/plug/limiter.cpp`,
+  `src/main/meta/limiter.cpp`, `include/private/meta/limiter.h`,
+  `include/private/plugins/limiter.h`) and the `dspu::Limiter` unit in
+  the existing `lsp-plugins-clipper` clone
+  (`modules/lsp-dsp-units/src/main/dynamics/Limiter.cpp`); all
+  LGPL-3.0-or-later (© Linux Studio Plugins / Vladimir Sadovnikov).
+  Findings: a gain-buffer patch engine — iteratively scans for peaks
+  above threshold and stamps shaped gain dips (Hermite cubic,
+  exponential or linear × thin/wide/tail/duck), lookahead 0.1–20 ms
+  default 5 ms, attack/release 0.25–20 ms, automatic level regulation
+  (ALR), knee ±12 dB, oversampling none or Lanczos 2–8× (16/24-bit)
+  with a sample-rate-dependent True Peak factor (8× below 22.05 kHz down
+  to none at ≥176.4 kHz), stereo link blended in linear gain (at 100 %
+  both channels take the lower linear gain = greater reduction).
+  Confirms our link semantics; architecture is different from our
+  sliding-min/envelope limiter and depends on LSP's own DSP/math stack,
+  so not a drop-in. Decision: keep our own limiter (§3.6); retain fixed
+  4× / 64-sample latency rather than LSP's rate-aware factor; no code
+  imported.
+- **Airwindows** — `airwindows/airwindows` @ `2b01569f` (2026-12-19),
+  MIT (© 2018 Chris Johnson; `LICENSE` verified). Inspected
+  `plugins/LinuxVST/src/{ClipOnly,ClipOnly2,ClipOnly3,ClipSoftly,FinalClip,ADClip8,ADClip9,OneCornerClip,PurestSaturation,PurestWarm,Density3,Drive}/*Proc.cpp`.
+  Findings: the ClipOnly family is a stateful "chase" clipper, not
+  memoryless (ClipOnly2 uses the Dottie number 0.7390851332… as hardness,
+  softness 1 − hardness, refclip 0.9549925859; the in-code comment says
+  "−0.2 dB" but its linear value is ≈ −0.400 dBFS); ClipOnly3 adds
+  noise-randomised thresholds, spacing average and a slew-dependent
+  post-clip ceiling; FinalClip uses the golden ratio; ClipSoftly is a
+  global sine clipper `sin(clamp(x, ±π/2))·0.9549925859` with a
+  `softSpeed` blend; PurestSaturation is an odd dyadic-coefficient
+  polynomial clamped at ±2.0326104469; OneCornerClip/PurestWarm are
+  asymmetric half-wave shapers; Density3/Drive add colour. None are
+  memoryless with a strict deterministic ceiling, so none fit FR-15/17
+  directly. Prior-art note: our local sine-knee Clipper is a refinement
+  of classic global sine clipping (ClipSoftly). Decision: no code
+  imported; kept only as reference/inspiration and credits.
+- **Reuse rule for future sessions:** if a later milestone wants to
+  adopt a fragment from either project, it first adds a §2.4 provenance
+  row (project, version/commit, files, licence, copyright holder), the
+  copyright/licence header at the source, and the licence text in the
+  repository; licence compatibility is satisfied for both (LGPL-3.0-or-later
+  and MIT are AGPLv3-compatible).
+
 ## 3. DSP specification
 
 Maps to FR-9..FR-19 and FR-22; quality FR-1, FR-2, FR-4.

@@ -1,8 +1,7 @@
 # Build guide
 
 Everything needed to go from a fresh machine to a working plugin build
-(MakeGain is the first plugin) in your DAW. Nothing here assumes
-pre-installed tools.
+in your DAW. Nothing here assumes pre-installed tools.
 
 **How this build is validated:** the DSP is framework-free and unit-
 tested in its own lanes; the plugin builds for all three formats. Every
@@ -39,6 +38,7 @@ at the `brew install cmake ninja` command rather than silently installing.
 cmake --preset macos          # or linux-arm64 / linux-x64
 cmake --build build/<preset>              # everything
 cmake --build build/<preset> --target makegain_dev   # one plugin + its tests
+cmake --build build/<preset> --target tryhard_dev     # TryHard + its tests
 ```
 
 Artifact locations (Release default; one subdirectory per plugin):
@@ -48,6 +48,11 @@ Artifact locations (Release default; one subdirectory per plugin):
 | VST3 | `build/<preset>/plugins/makegain/MakeGain_artefacts/Release/VST3/MakeGain.vst3` | `~/Library/Audio/Plug-Ins/VST3/` (macOS) |
 | CLAP | `.../Release/CLAP/MakeGain.clap` | `~/Library/Audio/Plug-Ins/CLAP/` (macOS) |
 | AU | `.../Release/AU/MakeGain.component` | `~/Library/Audio/Plug-Ins/Components/` (macOS) |
+
+TryHard builds use the same layout under
+`plugins/tryhard/TryHard_artefacts/Release/`: `VST3/TryHard.vst3`,
+`CLAP/TryHard.clap`, `AU/TryHard.component`, auto-installed to the
+same folders.
 
 (`COPY_PLUGIN_AFTER_BUILD` is ON in-tree — the build steps copy into
 your user's plug-in folders automatically on macOS.)
@@ -61,6 +66,7 @@ clap-juce-extensions, Catch2 v3.16.1 — pins live in
 ```sh
 ./scripts/check-all.sh        # default + ASan/UBSan lane, ctest both
 ./scripts/check-all.sh --plugin makegain   # one plugin + its tests
+./scripts/check-all.sh --plugin tryhard    # TryHard + its tests
 ./scripts/check-all.sh -v     # streams output live while still logging
 ```
 
@@ -89,6 +95,10 @@ The pipeline's unit for "it works in a host" is the ear + the panel:
 - Re-check by ear after any substantial processor change; Host-specific
   quirks (discovery problems, exec bits) live at the end of
   [`usage.md`](../../plugins/makegain/doc/human/usage.md).
+- TryHard's current build is the plugin shell: confirm it loads under
+  its host identity, accepts mono and stereo main layouts, shows the
+  `TryHard v<version> / <sha>` editor stamp, and passes audio through
+  unchanged (including host bypass).
 
 ## 5. Handling received binaries — quarantine, signing
 

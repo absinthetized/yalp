@@ -27,9 +27,18 @@ MakeGain (`plugins/makegain/doc/ai/`):
 | [`m0-plan.md`](../../plugins/makegain/doc/ai/m0-plan.md) … [`m3-plan.md`](../../plugins/makegain/doc/ai/m3-plan.md) | milestone plans and rulings |
 | [`release-table.md`](../../plugins/makegain/doc/ai/release-table.md) | MakeGain milestone → tag table |
 
+TryHard (`plugins/tryhard/doc/ai/`):
+
+| File | Holds |
+|---|---|
+| [`TryHard_TS-v0.1.md`](../../plugins/tryhard/doc/ai/TryHard_TS-v0.1.md) | technical spec + decision log |
+| [`m0-plan.md`](../../plugins/tryhard/doc/ai/m0-plan.md) | M0 plan, assertions and checkpoints |
+| [`release-table.md`](../../plugins/tryhard/doc/ai/release-table.md) | TryHard milestone → tag table |
+
 ## Human snapshots
 
 | Area | Files |
 |---|---|
 | Kit | [`doc/human/build.md`](../human/build.md), [`CONTRIBUTING.md`](../../CONTRIBUTING.md), [`README.md`](../../README.md) |
 | MakeGain | `plugins/makegain/doc/human/`: FR contract, usage, install, code tour |
+| TryHard | `plugins/tryhard/doc/human/`: FR contract, code tour |

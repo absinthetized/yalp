@@ -1,0 +1,1073 @@
+# TryHard — Technical Specification
+
+> **Audience: AI/owner process material.** Technical spec + decision log +
+> milestone roadmap. Humans: start at the docs map.
+>
+> Version: v0.1 — 2026-12-27.
+> Source of truth: [../human/TryHard_FR.md](../human/TryHard_FR.md) (the
+> contract). Owner rulings live in [doc/ai/decisions.md](../../../../doc/ai/decisions.md);
+> this document holds the implementation decisions that resolve FR §11.
+> Convention: section numbers are cited by the decision register and future
+> milestone plans.
+
+---
+
+## 1. Language, framework, build, plugin layout
+
+| Item | Decision | Notes |
+|---|---|---|
+| Language | **C++20**, C++17-compatible features only | Same rule as MakeGain: JUCE 9 still declares `cxx_std_17` on its targets; no C++20-only construct without a comment. |
+| Framework | **JUCE 9** (repo pin, `cmake/deps-pins.cmake`, currently `9.0.5`) | VST3 + CLAP + AU from one codebase; same as MakeGain. |
+| Build | **CMake ≥ 3.24 + Ninja**, repo presets `macos`, `linux-arm64`, `linux-x64` (+ `KIT_SANITIZERS`) | One configure tree; `plugins/tryhard/CMakeLists.txt` adds `TryHard`, `tryhard_dev`, test targets. |
+| UI toolkit | JUCE component system, software-drawn, no OpenGL | De-risks Asahi/Mesa; matches MakeGain. |
+| Toolkit reuse | JUCE `LookAndFeel`/components and JUCE `AudioProcessorValueTreeState`; **no JUCE in `src/dsp/`** | DSP is plain C++20, Catch2-testable without JUCE. `juce_dsp` is not needed for the kernels; the 4× FIR is implemented in-repo (§3.5). |
+| Shared kit | No new `libs/dsp` unit in v1.0; TryHard DSP stays plugin-local | MakeGain's K-weighting/loudness units are unrelated. Extract shared units only when a second consumer exists. |
+
+Plugin target identity (M0; from `doc/ai/decisions.md` 2026-12-26):
+
+| Field | Value |
+|---|---|
+| `PRODUCT_NAME` | `TryHard` |
+| `COMPANY_NAME` | `yalp authors` |
+| `BUNDLE_ID` | `org.yalp.tryhard` |
+| `PLUGIN_MANUFACTURER_CODE` | `Yalp` |
+| `PLUGIN_CODE` | `TryH` |
+| CLAP extension | `CLAP_ID "org.yalp.tryhard"`, `CLAP_FEATURES audio-effect` |
+| Formats | `VST3 AU` in `juce_add_plugin`; CLAP via `clap_juce_extensions_plugin`; `IS_SYNTH FALSE`, no MIDI, no standalone |
+| Version truth | `project(TryHard VERSION x.y.z)` in `plugins/tryhard/CMakeLists.txt` |
+| Build stamp | `TRYHARD_BUILD_SHA` compiled in from git short sha (`unknown` outside a checkout; `+dirty` only for tracked-file modifications), same pattern as MakeGain |
+
+Directory shape:
+
+```
+plugins/tryhard/
+├── CMakeLists.txt
+├── CHANGELOG.md
+├── src/
+│   ├── dsp/                 # JUCE-free; pure C++20
+│   │   ├── constants.h      # curve/guard/meter constants, all in one place
+│   │   ├── smoother.h       # one-pole per-sample parameter smoothers
+│   │   ├── gain_stage.{h,cpp}      # Global Gain + Side Trim
+│   │   ├── waveshaper.{h,cpp}      # FR-15/16 curve
+│   │   ├── clipper.{h,cpp}         # FR-17 curve + clip detectors
+│   │   ├── oversampler.{h,cpp}     # 4x polyphase FIR up/down
+│   │   ├── limiter.{h,cpp}         # FR-18/19 gain computer + lookahead
+│   │   ├── meters.{h,cpp}          # GR, output peak/hold, over-0 lamp
+│   │   └── chain.{h,cpp}           # fixed chain, topology routing, fades
+│   ├── plugin/
+│   │   ├── TryHardProcessor.{h,cpp}
+│   │   ├── parameters.{h,cpp}      # APVTS layout, single ID table
+│   │   └── state.{h,cpp}           # state version 1 codec
+│   └── ui/
+│       ├── TryHardEditor.{h,cpp}   # shell + zoom + 30 Hz poll
+│       ├── MainPanel.{h,cpp}       # 780x340 logical panel, child transform
+│       └── PanelLookAndFeel.{h,cpp}# scoped skins per control nature
+├── tests/
+│   ├── dsp/                 # Catch2, JUCE-free: all kernels, chain, meters
+│   └── plugin/              # optional JUCE-linked APVTS round-trip tests
+└── doc/
+    ├── human/               # TryHard_FR.md, usage/install/build/code-tour, waveshaper.md
+    └── ai/                  # this TS, milestone plans, release-table.md
+```
+
+- CMake target: `TryHard`, `tryhard_dev` depends on `TryHard`, `TryHard_VST3`,
+  `TryHard_CLAP`, `TryHard_AU`, `tryhard_tests`. Tests are namespaced
+  `tryhard.*` so `ctest -R '^tryhard\.'` and
+  `scripts/check-all.sh --plugin tryhard` select the plugin.
+- All source files carry SPDX AGPLv3 headers from M0.
+- Root orchestrator adds `add_subdirectory(plugins/tryhard)`.
+
+## 2. Licensing and third-party audit (FR §11 item 1)
+
+**TryHard is AGPLv3**, same as the repository (`LICENSE`). Runtime
+dependencies stay at the same three as MakeGain:
+
+| Dependency | Version policy | Why | Licence |
+|---|---|---|---|
+| JUCE | repo pin (currently 9.0.5) | framework / plugin formats / UI | AGPLv3 or GPLv3 (or commercial) |
+| clap-juce-extensions | pinned commit | CLAP target | MIT |
+| Catch2 | pinned tag, fetched on demand | DSP unit tests | BSL-1.0 |
+
+No resampler, DSP or metering library is added. The FIR resampler is
+written in-repo (§3.5), so the SBOM does not grow.
+
+### 2.1 Candidate audit
+
+| Candidate | Licence | What was inspected | Decision |
+|---|---|---|---|
+| LSP Plugins / `lsp-plugins-clipper` (`~/Documents/lsp-plugins-clipper`) | LGPL-3.0-or-later | `modules/lsp-dsp-units/src/main/misc/sigmoid.cpp`, `src/main/plug/clipper.cpp`, `modules/lsp-dsp-units/src/main/dynamics/Limiter.cpp`, limiter/oversampler/true-peak units | **Eligible for reuse.** LGPL-3.0-or-later is AGPLv3-compatible; code may be reused with the provenance row, copyright/licence header and LGPL-3.0 text kept (FR §11). Study of the LSP limiter plugin front-end is still wanted (clone `lsp-plugins` or use the `dspu::Limiter` unit already in the clipper clone). Any imported fragment is recorded in the provenance table (§2.4); formulas currently written in §3.3–§3.6 are original. |
+| Airwindows (`airwindows/airwindows`) | **MIT** (verified: repo `LICENSE`, Copyright 2018 Chris Johnson) | licence verified from upstream; source not cloned locally (`~/Documents/Airwindows` holds DAW data only) | **Eligible for reuse and worth studying.** MIT is AGPLv3-compatible with attribution (keep copyright notice + MIT text). Relevant clipping/limiting kernels to inspect: `ClipOnly2/3`, `ClipSoftly`, `FinalClip`, `OneCornerClip`, `ADClip7/8/9`, `PurestSaturation`, `Density`, `Drive`. Any imported fragment is recorded in §2.4. |
+| JUCE `dsp` / `juce::dsp::Oversampling` | AGPLv3 route | considered | Not used; the 4× path needs explicit integer latency and guard/clamp control, so the FIR is in-repo. |
+
+### 2.2 LSP Clipper link finding (FR §11 item 5)
+
+LSP Clipper's `slink` link control affects its **sidechain/ODP detector**,
+not the stereo audio clip curve; the clip kernel itself is per-channel.
+TryHard's Clipper is per-channel independent as FR-17 states; **no clipper
+channel link is added**. TryHard's Limiter Link (FR-19) is its own
+implementation (§3.6), not copied from LSP.
+
+### 2.3 Provenance rule going forward
+
+The plugin is AGPLv3 and **reuse-first** (FR §11, AGENTS.md rule 16): a
+well-tested third-party fragment may enter the codebase whenever its
+licence is AGPLv3-compatible and it carries mandatory attribution — a
+provenance row (project, version/commit, files, licence, copyright
+holder), the licence header and attribution in the source, and the
+required licence text kept in the repository. Licence compatibility is
+the only gate; there is no blanket ban on third-party DSP and no
+"reference-only" policy. An incompatible licence (non-commercial,
+GPLv2-only, etc.) excludes the code even with attribution; the TS then
+chooses another source, an independent implementation, or flags the
+conflict for an owner ruling. The earlier "reference-only" wording in
+this TS and in the 2026-12-26 decision row was a misreading of FR §11 and
+is superseded in `doc/ai/decisions.md`.
+
+### 2.4 Provenance table (third-party code actually imported)
+
+Empty at v0.1: no third-party DSP source is imported into TryHard yet.
+Every future import adds a row here before the code lands:
+
+| Source | Version/commit | Files | Licence | Copyright holder | Local copy |
+|---|---|---|---|---|---|
+
+### 2.5 Study findings and reuse decision (2026-12-27)
+
+Source study performed on local clones; **no third-party code is reused
+verbatim in v0.1** (the §2.4 table stays empty). Both projects are cited
+as inspiration/reference in the repository `README.md`.
+
+- **LSP limiter** — `lsp-plugins/lsp-plugins-limiter` @ `74fee388`
+  (Release 1.0.39, 2026-12-20; `src/main/plug/limiter.cpp`,
+  `src/main/meta/limiter.cpp`, `include/private/meta/limiter.h`,
+  `include/private/plugins/limiter.h`) and the `dspu::Limiter` unit in
+  the existing `lsp-plugins-clipper` clone
+  (`modules/lsp-dsp-units/src/main/dynamics/Limiter.cpp`); all
+  LGPL-3.0-or-later (© Linux Studio Plugins / Vladimir Sadovnikov).
+  Findings: a gain-buffer patch engine — iteratively scans for peaks
+  above threshold and stamps shaped gain dips (Hermite cubic,
+  exponential or linear × thin/wide/tail/duck), lookahead 0.1–20 ms
+  default 5 ms, attack/release 0.25–20 ms, automatic level regulation
+  (ALR), knee ±12 dB, oversampling none or Lanczos 2–8× (16/24-bit)
+  with a sample-rate-dependent True Peak factor (8× below 22.05 kHz down
+  to none at ≥176.4 kHz), stereo link blended in linear gain (at 100 %
+  both channels take the lower linear gain = greater reduction).
+  Confirms our link semantics; architecture is different from our
+  sliding-min/envelope limiter and depends on LSP's own DSP/math stack,
+  so not a drop-in. Decision: keep our own limiter (§3.6); retain fixed
+  4× / 64-sample latency rather than LSP's rate-aware factor; no code
+  imported.
+- **Airwindows** — `airwindows/airwindows` @ `2b01569f` (2026-12-19),
+  MIT (© 2018 Chris Johnson; `LICENSE` verified). Inspected
+  `plugins/LinuxVST/src/{ClipOnly,ClipOnly2,ClipOnly3,ClipSoftly,FinalClip,ADClip8,ADClip9,OneCornerClip,PurestSaturation,PurestWarm,Density3,Drive}/*Proc.cpp`.
+  Findings: the ClipOnly family is a stateful "chase" clipper, not
+  memoryless (ClipOnly2 uses the Dottie number 0.7390851332… as hardness,
+  softness 1 − hardness, refclip 0.9549925859; the in-code comment says
+  "−0.2 dB" but its linear value is ≈ −0.400 dBFS); ClipOnly3 adds
+  noise-randomised thresholds, spacing average and a slew-dependent
+  post-clip ceiling; FinalClip uses the golden ratio; ClipSoftly is a
+  global sine clipper `sin(clamp(x, ±π/2))·0.9549925859` with a
+  `softSpeed` blend; PurestSaturation is an odd dyadic-coefficient
+  polynomial clamped at ±2.0326104469; OneCornerClip/PurestWarm are
+  asymmetric half-wave shapers; Density3/Drive add colour. None are
+  memoryless with a strict deterministic ceiling, so none fit FR-15/17
+  directly. Prior-art note: our local sine-knee Clipper is a refinement
+  of classic global sine clipping (ClipSoftly). Decision: no code
+  imported; kept only as reference/inspiration and credits.
+- **Reuse rule for future sessions:** if a later milestone wants to
+  adopt a fragment from either project, it first adds a §2.4 provenance
+  row (project, version/commit, files, licence, copyright holder), the
+  copyright/licence header at the source, and the licence text in the
+  repository; licence compatibility is satisfied for both (LGPL-3.0-or-later
+  and MIT are AGPLv3-compatible).
+
+## 3. DSP specification
+
+Maps to FR-9..FR-19 and FR-22; quality FR-1, FR-2, FR-4.
+
+### 3.1 Chain, sample rates, channels, bypass
+
+Fixed signal flow (no reorder, no other stages):
+
+```
+Global Gain -> Side Trim (M/S) -> [Waveshaper] -> [Clipper] -> Limiter
+```
+
+- **Sample rates:** algorithms are sample-rate algebraic; `prepareToPlay`
+  derives every coefficient/delay from the host `sampleRate` and resets
+  all state. Matrix tested at 44.1, 48, 96 and 192 kHz; no fixed-rate
+  assumption.
+- **Channel layouts:** one main input bus and one main output bus; mono or
+  stereo, input count == output count. `isBusesLayoutSupported` accepts
+  mono→mono and stereo→stereo only; all other layouts rejected. No aux,
+  sidechain or MIDI buses. Layout is read every block; a layout change
+  updates an atomic `isMonoBus` flag for the UI and switches the Side Trim
+  matrix off/on. Mono is a single-channel path; stereo runs per-channel
+  stages with M/S Side Trim.
+- **Processing contract:** `processBlock` is allocation-free and lock-free.
+  All buffers (delay lines, 4× scratch, meter rings) are allocated in
+  `prepareToPlay`; blocks larger than prepared `samplesPerBlock` are split
+  into sub-blocks, never reallocated. State is reset deterministically in
+  `prepareToPlay` (no random, no wall-clock, no unordered iteration).
+- **Host bypass (FR-10):** `processBlockBypassed` copies input to output
+  bit-exact and runs no stage, no limiter, no resampler, no final clamp
+  and no meter update. Host bypass is the only full bypass.
+- **Stage bypass (FR-20):** a disabled Waveshaper or Clipper returns its
+  own input sample bit-exact (truth-table branch, no multiply by a smoothed
+  gain). Enable/disable transitions are click-free (§3.7).
+
+### 3.2 Global Gain and Side Trim (FR-12, FR-13, FR-14, FR-28)
+
+**Global Gain** (always active):
+
+```
+g_dB = global_gain parameter in [-24, +24]       // default 0
+g    = 10^(g_dB/20)                              // smoothed, 20 ms one-pole
+y    = x * g
+```
+
+At 0 dB after smoothing snap, `g == 1.0` exactly; the multiply is exact
+for finite float samples. Smoothing tau = 20 ms per sample at base rate,
+target read from the atomic parameter; a parameter change never steps.
+
+**Side Trim** (stereo only; inert on mono):
+
+```
+k_dB = side_trim parameter in [-3, +3]           // default 0
+k    = 10^(k_dB/20)                              // smoothed, 20 ms one-pole
+
+L' = (L+R)/2 + k*(L-R)/2
+R' = (L+R)/2 - k*(L-R)/2
+```
+
+- Equivalently `M=(L+R)/2`, `S=(L-R)/2`, `S'=k*S`, `L'=M+S'`, `R'=M-S'`.
+  Mono sum is unchanged: `L'+R' = 2M = L+R`. No mid gain, no polarity
+  inversion. At `k == 1.0` exactly (after snap) the stage returns L, R
+  bit-exact (skip the matrix arithmetic).
+- Implementation uses double arithmetic for the matrix and casts back to
+  float deterministically.
+- **Mono bus:** the matrix is not applied; the single channel passes
+  bit-exact. The stored parameter still updates (`Side Trim` is
+  automatable) and the smoother keeps tracking its target. The UI greys
+  the rotary to alpha 0.35 and blocks clicks while `isMonoBus` is true;
+  when a stereo bus returns, the current value is live immediately.
+- **Stereo bus:** live regardless of content, including L == R; no
+  no-side detector exists.
+
+### 3.3 Waveshaper (FR-15, FR-16)
+
+One fixed S-shaped family parameterised only by Steepness. Owner-approved
+curve (decision register 2026-12-27). **Provenance:** the exact family is
+original to this TS — it is not copied from LSP Plugins, Airwindows, or a
+named published curve. It is built from standard, textbook pieces: the
+quartic bump window `u²(1-u)²` (smoothstep-type interpolation basis) and
+the exponential soft-knee saturation
+`1 + (A-1)(1 - exp(-(u-1)/(A-1)))`, the same exponential-knee form used
+in gain-computer literature (D. Giannoulis, M. Massberg, J. D. Reiss,
+"Digital Dynamic Range Compressor Design — A Tutorial and Analysis",
+J. Audio Eng. Soc. 60(6), 2012; U. Zölzer (ed.), *DAFX: Digital Audio
+Effects*, 2nd ed., Wiley, 2011, waveshaping/saturation chapters). The
+`expm1` stable forms follow the C standard library design and standard
+one-pole smoothing (J. O. Smith III, CCRMA online books). The curve was
+designed backwards from the FR-15/16 constraints: odd symmetry, identity
+at 0 %, quiet lift, +0 dBFS at +0 dBFS, +3 dBFS asymptote at 100 %,
+monotone and C1. No citation is claimed for the family as a whole; the
+derivation is this document.
+
+**References (building blocks; carried into the human doc at M2):**
+
+1. D. Giannoulis, M. Massberg, J. D. Reiss, "Digital Dynamic Range
+   Compressor Design — A Tutorial and Analysis," *Journal of the Audio
+   Engineering Society*, vol. 60, no. 6, pp. 399–408, 2012. (Exponential
+   soft-knee / gain-computer curves.)
+2. U. Zölzer (ed.), *DAFX: Digital Audio Effects*, 2nd ed., Wiley, 2011,
+   ISBN 978-0-470-66599-2. (Waveshaping and saturation nonlinearities.)
+3. J. O. Smith III, *Introduction to Digital Filters with Audio
+   Applications* and *Physical Audio Signal Processing*, CCRMA online
+   books, <https://ccrma.stanford.edu/~jos/>. (One-pole smoothing and
+   stable filter forms.)
+4. ISO/IEC 9899 (C standard library, `expm1`), for the cancellation-free
+   `expm1` evaluation used above.
+
+Constants:
+
+```
+C = 10^(3/20) = 1.4125375446...        // +3 dBFS asymptote at 100 %
+q = 1 - 1/C   = 0.2920542156...
+b = 3                                   // bump depth
+lnq = ln(q)   = -1.2308158240...        // precomputed double
+```
+
+Evaluation for input sample `x` (double), steepness `s` in `[0, 1]`
+(`s = Steepness[%] / 100`):
+
+```
+if (s < 1e-6) return x;                // exact identity, includes s == 0
+
+A = 1.0 / (-expm1(s * lnq));           // = 1/(1 - q^s), finite for s >= 1e-6
+u = |x|;
+
+if (u <= 1.0)
+    g = u + s * b * u*u * (1-u)*(1-u);
+else
+    g = 1.0 + (A - 1.0) * (-expm1(-(u - 1.0) / (A - 1.0)));
+
+return sign(x) * g;                    // x == 0 returns 0 exactly
+```
+
+Properties proved/checked by tests (§7):
+
+- **Odd symmetry:** `f_s(-x) = -f_s(x)`; `f(0) = 0`; no DC bias.
+- **Endpoints:** `f_s(0) = 0`, `f_s(±1) = ±1` for every `s` (branch
+  identity at `|x| == 1`: `1 + 3s·1·0 = 1`). `s == 0` is the exact linear
+  identity `f_0(x) = x`.
+- **Monotonicity:** on `[0,1]`,
+  `g'(u) = 1 + 6s·u(1-u)(1-2u)`. For `s ∈ [0,1]` the minimum is at
+  `s=1`, `u=(3+√3)/6`, giving `g'(u) ≥ 1 - 1/√3 ≈ 0.4226 > 0`. For
+  `u > 1`, `g'(u) = exp(-(u-1)/(A-1)) ∈ (0, 1]`. No folds, no
+  non-monotone region, no negative slope.
+- **Continuity at the join `u=1`:** left value `1`, right value `1`;
+  left slope `1 + 6s·1·0·(-1) = 1`, right slope `exp(0) = 1`. C1
+  continuous; the second derivative has a finite step (curvature change,
+  not a corner or cliff). The origin join is linear/C1 as well (`g(0)=0`,
+  `g'(0)=1`).
+- **Lift and asymptote:** for `s > 0`, on `(0,1)` `g_s(u) > u`; at
+  `s=1`: ≈ +0.25 dB at −40 dBFS, ≈ +3.0 dB around −12 dBFS, ≈ +2.8 dB
+  around −6 dBFS. On `u > 1`, `g_s(u) > 1` and rises monotonically toward
+  `A(s)`; `A(1) = C` (+3 dBFS), `A(s) > C` for `s < 1`, and
+  `A(s) → ∞` as `s → 0+`. The signal at +0 dBFS stays +0 dBFS; headroom
+  above 0 survives and is compressed toward the asymptote, never folded
+  back to 0 dBFS.
+- **Continuity in Steepness / numerical stability:** as `s → 0+`, `A ≈
+  1/(-s·lnq) → ∞` and `g_s(x) → x` everywhere (bounded difference on
+  compact ranges); the `s < 1e-6` branch avoids evaluating the
+  mathematically infinite `A(0)`. Both exponentials use `expm1`, so
+  `1 - q^s` and `1 - exp(-z)` are evaluated without catastrophic
+  cancellation for small arguments. All test ranges (including ±24 and
+  +27 dBFS inputs and dense `s` grids) produce finite outputs, no NaN/Inf.
+  - **Where over/underflow could occur:** both `expm1` arguments are
+    bounded — `s·lnq ∈ [-1.2308, 0]` for `s ∈ [0,1]`, and
+    `-(u-1)/(A-1)` is at most ≈ 52 at `s = 1`, `u = +27 dBFS`
+    (`A-1 = 0.4125`), where `expm1` saturates cleanly to `-1`. `A`
+    itself only overflows in double once `s` is near `1e-308`
+    (denormal), far below any usable Steepness; `A` at `s = 1e-6` is
+    ≈ 8.1e5, harmless. There is no over/underflow risk anywhere in the
+    audio range; the branch is a shortcut and an exactness guard, not an
+    overflow fix.
+  - **Why `1e-6` is a solid threshold:** for `0 < u ≤ 1` the deviation
+    from identity is `s·b·u²(1-u)² ≤ 3s/16`; at `s = 1e-6` that is
+    ≤ 1.875e-7 (≈ 3 float32 ulps at 0.5, about −134 dBFS absolute), and
+    for `u > 1` the deviation is even smaller until `u` approaches the
+    far-off asymptote `A`. The smallest nonzero parameter step is
+    0.1 % (`s = 1e-3`), three decades above the threshold. Returning `x`
+    below `1e-6` is therefore indistinguishable from evaluating the
+    formula, and the switching point is smooth/below float resolution
+    (no click). If bit-exact float identity were wanted further down, the
+    threshold could be `1e-7` (≤ 0.3 ulp at 0.5); no numerical reason
+    forces a change.
+  - **Low-level aliasing:** the curve is odd and smooth, so its lowest
+    nonlinear term is `O(s·u²)`; at −40 dBFS (`u = 0.01`) the product
+    level is around −80 dBFS before the 0.25 dB lift, and the shared 4×
+    path's 257-tap FIR (≈ 85 dB stopband) removes imaging. Quiet signals
+    are lifted by ≤ 0.25 dB, not gated; there is no DC term (odd
+    symmetry) and the M3 alias-floor measurement records the residual
+    (see §7).
+- **Parameter mapping:** Steepness 0…100 % with 0.1 % parameter step;
+  smoothed 20 ms one-pole in `s`. While the stage is OFF the smoother
+  tracks the parameter target silently; enabling resumes with the current
+  Steepness. At `s == 0` the kernel returns `x` bit-exact even while the
+  checkbox is ON; OFF is a stage-level exact bypass (FR-20).
+- **Reset/routing:** memoryless, so no per-stage state to clear. At 4×
+  processing the same formula is evaluated on the 4× samples (§3.5).
+- **Cost:** one `expm1` always, plus one `expm1` when `|x| > 1`, per
+  sample per channel, in double; no division-free loops or allocations.
+- **Human doc:** `plugins/tryhard/doc/human/waveshaper.md` is an M2
+  deliverable: explains the curve's audible shape (mid lift, quiet
+  nearly untouched, above-0 headroom), the closed-form formula and its
+  invariants for a human reader, and carries a "Sources and inspiration"
+  section reproducing the reference list above (authors, publications,
+  links) and stating that the curve family itself is original. This TS
+  remains the normative source.
+
+### 3.4 Clipper (FR-17, FR-25)
+
+Fixed soft clipper, no user control; per-channel independent; memoryless;
+symmetric about zero. Contract constants:
+
+```
+C_clip = 10^(-0.1/20)  = 0.9885530947...   // contract ceiling -0.1 dBFS
+T_clip = 10^(-0.35/20) = 0.9605058184...   // linear edge (-0.35 dBFS)
+K_clip = C_clip - T_clip = 0.0280472763...
+```
+
+Transfer function for magnitude `u = |x|`, sign restored:
+
+```
+if (u <= T)
+    y = x;                                             // untouched
+else if (u < T + pi*K/2)
+    y = sign(x) * (T + K * sin((u - T) / K));          // sine knee
+else
+    y = sign(x) * C;                                   // flat ceiling
+```
+
+- **Knee:** starts at `T` (−0.35 dBFS) and ends at `T + πK/2` =
+  1.0045624 (+0.0395 dBFS), reaching amplitude `C_clip` (−0.1 dBFS). The
+  output span of the knee is exactly 0.25 dB; input span is ~0.39 dB.
+  Continuity: at `u=T`, value `T`, slope `cos(0)=1`; at the upper edge,
+  value `T+K=C_clip`, slope `cos(π/2)=0`; outside slope 0. C1 continuous,
+  monotone non-decreasing, never exceeds `C_clip` in exact arithmetic.
+  Signals at or below `T` pass bit-exact.
+- **Fixed, not tracking:** the ceiling does not follow the Limiter
+  Ceiling; both limits are independent, and the final output clamp uses
+  the stricter active one (§3.5).
+- **4× guard (owner ruling 2026-12-27, guard halved same day):** because
+  FIR decimation can ring above a flat top, the Clipper's 4× processing
+  uses an internal ceiling slightly below the contract ceiling. Constants
+  live in `constants.h` and are provisional `kClipGuardDb = 0.05 dB`
+  (working ceiling `C_work` no lower than −0.15 dBFS):
+
+  ```
+  C_work = C_clip * 10^(-kClipGuardDb/20)   // 10^(-0.15/20) at guard 0.05 dB
+  T_work = C_work * 10^(-0.25/20)      // preserves the 0.25 dB knee shape
+  K_work = C_work - T_work
+  ```
+
+  The same closed-form curve is evaluated with `C_work/T_work/K_work`
+  inside the 4× path. After decimation, a base-rate hard clamp at the
+  **contract** ceiling (later the final clamp at min(active ceilings),
+  §3.5) enforces `|y| <= C_clip` exactly. The guard is tuned by recorded
+  M2/M3 measurements (adversarial flat-topped signals at 44.1/48/96 kHz);
+  the owner-set ceiling on the guard is −0.15 dBFS working ceiling
+  (guard ≤ 0.05 dB); going lower needs a new owner ruling. It is never
+  allowed to remove the final clamp. Tests verify the contract ceiling
+  after downsampling on every path. (When the guard is zero or base-rate
+  M2 phase applies, `C_work == C_clip`, `T_work == T_clip`.)
+- **No Waveshaper guard:** the Waveshaper has no ceiling (it deliberately
+  maps above 0 dBFS toward its +3 dBFS asymptote), and inside the shared
+  4× path there is no decimation between Waveshaper and Clipper. No
+  guard is applied to the Waveshaper; a decimation guard belongs only at
+  a decimation boundary whose output must respect a ceiling (§3.5).
+  Guards are never stacked stage after stage: the final base-rate clamp
+  is the single strict enforcement stage.
+- **Metering signals for FR-25 readouts:** clip duty counts samples where
+  the active clipper curve is nonlinear, i.e. `|x| > T_work` at the
+  clipper processing rate; clip depth is `max(0, 20·log10(P_peak /
+  C_work))` where `P_peak` is the incoming peak. Exact windows and
+  ballistics are in §3.8. Both readouts are zero when the Clipper is OFF
+  or untouched.
+- **Stage bypass:** Clipper OFF returns its input bit-exact; no curve, no
+  filter, no latency inside the stage.
+
+### 3.5 Oversampling and True Peak (FR-4, FR-17, FR-18, FR-20, §11 item 7)
+
+Owner ruling 2026-12-27: fixed 4×, no user control; one 4× path per mode,
+never cascaded resamplers.
+
+| Limiter mode | WS/Clip enabled | Path | Latency (base samples) |
+|---|---|---|---|
+| Peak | both OFF | base-rate chain, **no resampler** (bit-exact path) | `L` |
+| Peak | either/both ON | base → shared 4× up → WS (if on) → Clip (if on) → 4× down → base limiter → final clamp | `64 + L` |
+| True Peak | both OFF | base → 4× up → bypass stages → 4× limiter → 4× down → final clamp | `64 + L` |
+| True Peak | either/both ON | base → 4× up → WS → Clip → 4× limiter → 4× down → final clamp | `64 + L` |
+
+- `activeNonlinear = ws_enable || clip_enable`.
+- `L = max(1, lround(0.0015 * sampleRate))` base samples: the **1.5 ms**
+  lookahead (§3.6). In the 4× limiter the lookahead is `4*L` 4× samples
+  (same 1.5 ms). (100 ms is the default Release time constant, not the
+  lookahead; total reported latency is `L` or `64 + L` base samples.)
+- `getLatencySamples()` returns `L` for the all-off Peak path and
+  `64 + L` for every other path; the value is a pure function of
+  sampleRate, limiter mode and `activeNonlinear` (FR-4). Changing
+  topology updates a lock-free `desiredLatency` atomic; the processor's
+  message-thread timer (30 Hz) calls `setLatencySamples()` (and host
+  notification) when it changes. No host call/host notification runs on
+  the audio thread.
+- **Peak mode semantics:** limiter operates at base rate on base-rate
+  samples; sample-peak ceiling is exact at the final output. If WS or
+  Clip is enabled, only that nonlinear section is oversampled (shared 4×
+  path); the limiter stays base-rate.
+- **True Peak semantics:** the entire chain from the nonlinear stages
+  through the limiter runs at 4×; the limiter detector sees 4× samples
+  (sample peak at 4× = BS.1770-style inter-sample estimate). After the
+  limiter the signal is decimated and clamped at base rate.
+
+#### 4× resampler
+
+- **Fixed factor 4**, linear-phase polyphase FIR; same prototype shape
+  for up and down; implemented in-repo in `oversampler.{h,cpp}` (double
+  internal arithmetic, float I/O). No allocation after `prepareToPlay`.
+- **Prototype:** 257-tap Kaiser-windowed sinc at the 4× rate, cutoff at
+  base Nyquist (`0.5*fs` → normalized 0.125 cycles/4×-sample), Kaiser
+  `beta = 8.5` (≈85 dB stopband attenuation, transition ~0.08*fs around
+  Nyquist). Symmetric odd length ⇒ integer group delay **128 samples at
+  4× = 32 base samples per pass**.
+- **Gain normalization:** upsampler multiplies by 4 (each polyphase
+  branch sums to unity DC gain); downsampler prototype sums to unity
+  (prototype / 4). Round-trip DC gain is exactly 1.0 in tests.
+- **Latency:** up + down = 64 base samples (128 + 128 at 4×), independent
+  of mode and rate in base samples. No second resampler is ever
+  cascaded.
+- **Coefficients:** generated deterministically in `prepareToPlay`
+  from the normalized formula/window (or a committed table); tests
+  verify DC gain, linear-phase symmetry, stopband attenuation and image
+  rejection. No arch-specific SIMD intrinsics.
+
+#### Hard ceiling rule (all paths)
+
+1. Guard margins sit only at decimation boundaries, never stage after
+   stage. The Waveshaper carries no guard (no ceiling, and no decimation
+   between Waveshaper and Clipper). The Clipper carries the 0.05 dB
+   working margin of §3.4 (`C_work`, working ceiling no lower than
+   −0.15 dBFS). In True Peak mode the 4× limiter targets `C_lim_work =
+   C_lim * 10^(-kLimiterGuardDb/20)` with provisional
+   `kLimiterGuardDb = 0.10 dB`, same tuning rule as §3.4. This aims
+   normal decimation ringing under the contract ceiling. There is no
+   separate stricter guard stage after each stage; the always-on final
+   base-rate clamp below is the one strict stage.
+2. At the plugin output (base rate, after any downsampling and after the
+   limiter), a memoryless **final clamp** enforces the contract ceilings
+   exactly per channel:
+
+   ```
+   C_final = clip_enable ? min(C_lim, C_clip) : C_lim
+   y = clamp(y, -C_final, +C_final)
+   ```
+
+   It only catches residual FIR ringing, rounding or smoothing residue;
+   it is always active and cannot be disabled. Tests measure how often it
+   is active; the M2/M3 evidence tunes the guard values within the
+   recorded limits. A Peak-mode Clipper path also applies the same
+   base-rate clamp at `C_clip` immediately after its downsample, before
+   the base-rate limiter, so the limiter sees a clean clipper result.
+3. **True Peak guarantee:** after the 4× limiter and final downsample,
+   tests verify the output's true peak with an independent 4×/8×
+   reference estimator on adversarial inter-sample-peak signals (fs/4
+   and 997 Hz sines with phase shifts, clipped bright waves, square-like
+   flat tops) at 44.1/48/96 kHz. M3 exit requires true peak ≤ contract
+   limiter ceiling for every case and records the guard constant used;
+   if the provisional guard is insufficient, it is raised before exit and
+   the value is updated in this TS/decision log. The final sample clamp
+   is always part of the guarantee for sample peaks.
+4. Guard margins make steady limited/clipped peaks sit up to the guard
+   dB below the contract ceiling; the contract *never* allows exceeding
+   it. Guard values are the minimum that pass the M2/M3 ceilings tests.
+
+### 3.6 Limiter (FR-18, FR-19, FR-26)
+
+Always in the path; ceiling is threshold. No attack or auto-release user
+control; Release is the only time control.
+
+#### Parameters and domain
+
+- Ceiling `C_dB ∈ [-3, 0]` dBFS, default 0; `C_lim = 10^(C_dB/20)`.
+  Ceiling is used immediately (no smoothing lag that would allow the old,
+  higher ceiling to be exceeded); gain smoothing handles the audio
+  transition.
+- Release `R ∈ [10, 1000]` ms log, default 100 ms; `R` is a **one-pole
+  time constant**: after a peak falls below the ceiling, gain reduction
+  recovers 63.2 % of the way toward unity in `R` ms. Release coefficient
+  changes are smoothed 20 ms to avoid audible slope jumps.
+- Link `ℓ ∈ [0, 1]` (0–100 %, default 100 %), smoothed 20 ms at the
+  limiter processing rate.
+- Processing rate `fr`: base rate in Peak mode; 4× base rate in True Peak
+  mode. Lookahead `L_proc`: `L_base = L` in Peak; `L_proc = 4*L` in True
+  Peak (same 1.5 ms).
+
+#### Required gain, lookahead and envelope
+
+For each processing sample `n` per channel (mono: one channel):
+
+```
+r_ch[n] = min(1.0, C_work / max(|x_ch[n]|, 1e-12))
+```
+
+`C_work = C_lim` in Peak mode; `C_lim_work` (guard, §3.5) in True Peak.
+
+The audio is delayed by `L_proc` samples. At output time `k` (corresponding
+to delayed input `x[k]`), all required gains `r[k..k+L_proc]` are known.
+Maintain the sliding minimum over that future window:
+
+```
+m_ch[k] = min(r_ch[k], r_ch[k+1], ..., r_ch[k+L_proc])
+```
+
+Implement the sliding minimum with a preallocated monotonic deque sized
+`L_proc+1` per channel (no allocation in `processBlock`). Then update the
+per-channel gain envelope `g_ch` with `g_prev` from the previous output
+sample:
+
+```
+tau_attack = max(1.0, L_proc / 4.6)          // samples; ~99 % in lookahead
+tau_release = R_seconds * fr                  // samples
+
+if (m_ch[k] < g_prev)
+    g_raw = m_ch[k] + (g_prev - m_ch[k]) * exp(-1/tau_attack)   // attack
+else
+    g_raw = m_ch[k] + (g_prev - m_ch[k]) * exp(-1/tau_release)  // release
+
+if (m_ch[k] >= 1 - 1e-6 && g_raw > 1 - 1e-6)
+    g_raw = 1.0;                              // exact unity snap
+g_safe_ch = min(g_raw, r_ch[k]);              // hard per-sample ceiling safety
+```
+
+Initial state: delay lines silent/zero, `g = 1.0`, sliding-min buffers
+filled with 1.0. Because the gain reduction starts when a peak enters the
+lookahead window, it ramps down over the 1.5 ms before the delayed peak
+emerges; `g_safe = min(g_raw, r[k])` closes any residual smoothing gap.
+While all samples in the window are below ceiling, `m = 1`, the envelope
+snaps to exactly `1.0`, and the output is the delayed sample multiplied
+by 1.0 (bit-exact pass-through in Peak base path apart from the reported
+lookahead latency). In True Peak mode the signal traverses the linear 4×
+resampler; "unchanged below ceiling" means no gain reduction (unity DC/
+passband transfer, fixed latency).
+
+#### Channel link (FR-19)
+
+For stereo, after the per-channel envelopes and safety clamp:
+
+```
+g_shared = min(g_safe_L, g_safe_R)            // worst-case linear gain
+GR_own_ch  = 20*log10(g_safe_ch)              // <= 0 dB
+GR_shared  = 20*log10(g_shared)               // <= GR_own_ch
+GR_eff_ch  = GR_own_ch + ell * (GR_shared - GR_own_ch)
+g_eff_ch   = 10^(GR_eff_ch / 20)
+```
+
+- `ℓ = 0`: per-channel independent gain reduction; `ℓ = 1`: both
+  channels get the **same linear gain = `min(g_safe_L, g_safe_R)`** —
+  i.e. the *larger* required attenuation / the deeper gain reduction
+  (the more negative `GR`, equivalently `max` reduction, never the
+  smaller one); intermediate values blend in dB, exactly as ruled.
+- Safety: `GR_shared <= GR_own_ch` and `ℓ ∈ [0,1]` ⇒
+  `GR_eff_ch <= GR_own_ch` ⇒ `g_eff_ch <= g_safe_ch <= r_ch[k]`, so the
+  ceiling holds for every link value and every channel.
+- Mono: one channel, `g_eff = g_safe`; link has no effect.
+- Meter source: worst-channel `GR_eff` (§3.8).
+
+#### Output and True Peak
+
+- Multiply the delayed input by `g_eff_ch` (double multiply, cast to
+  float). In Peak mode the final clamp at `C_final` enforces the exact
+  sample ceiling.
+- In True Peak mode the same algorithm runs at 4× with `C_work` guard;
+  after decimation the final base-rate clamp enforces sample ceiling and
+  the M3 tests enforce dBTP ceiling per §3.5.
+
+### 3.7 Stage transitions, bypass and latency changes (FR-1, FR-4, FR-10, FR-20)
+
+Three topology cases:
+
+1. **Host bypass** (§3.1): copy bit-exact, no processing.
+2. **Stage toggle without topology change** (True Peak mode: 4× path
+   always present; Peak mode: toggling one nonlinear stage while the other
+   stays ON): 5 ms linear dry/wet crossfade inside the fixed path between
+   the stage's exact input (bypass) and its processed output; after the
+   fade the disabled stage executes the exact bypass branch, and the
+   enabled stage is fully active. Checkbox state is immediate; the
+   crossfade is an audio-transition state machine, not a delaying of the
+   persisted parameter.
+3. **Topology change** (Peak mode toggling `activeNonlinear` false→true
+   or true→false; Limiter Mode Peak↔True Peak): output latency changes
+   and/or limiter domain changes. The chain fades the output to zero over
+   5 ms, swaps to the new topology, clears the new path's transient state
+   (delay lines, sliding minima, envelopes to unity, oversampler history,
+   meter window; parameter values/smoothers keep tracking), publishes the
+   new `desiredLatency`, then fades in over 5 ms. A mode change also
+   resets the output-peak hold (FR-27). If the target changes again
+   mid-transition, the transition restarts toward the latest target; no
+   hard switch or stale latency state occurs.
+- **Enable/disable crossfade vs FR-20:** after the 5 ms transition
+  completes, OFF is the exact bypass branch; tests confirm bit-exact
+  equality of stage output to its input when OFF.
+- **Limiter mode** is the modality pill; switching Peak↔True Peak always
+  follows case 3.
+- **Ceiling/Release changes** while playing: ceiling takes effect
+  immediately in `r` and `C_final`; envelope smoothing/lookahead avoids
+  steps; Release coefficient is smoothed 20 ms.
+- **Parameter smoothing** for automatable continuous controls (Global
+  Gain, Side Trim, Steepness, Link): one-pole 20 ms per sample at the
+  parameter's stage rate, initialized/snap-reset to the stored target on
+  prepare/state load. Parameter reads are atomic; no locks.
+
+### 3.8 Metering and lock-free telemetry (FR-25, FR-26, FR-27, FR-31)
+
+All meter values are computed on the audio thread from the actual
+processed signal (feed-forward; never alter audio), written to
+`std::atomic` slots, and polled by the editor at **30 Hz**. No locks, no
+allocations, no wall-clock reads in DSP (lamp/meter hold counters use
+sample counts so offline and realtime renders agree). Meter state resets
+deterministically in `prepareToPlay` and on topology changes as noted.
+
+| Readout | Source / definition | Window and ballistics | Scale / display | Reset |
+|---|---|---|---|---|
+| **Clip duty** (Clipper) | Fraction of processing-rate frames/samples where the active curve is nonlinear: `|x| > T_work` at Clipper input, averaged over channels (mono: 1 channel; stereo: per frame max or summed fraction of channel-samples). Ring of window length `round(0.3 * fr)` frames; running count / (window * channels). | 300 ms rolling window; no latch; disabled/untouched resets to 0 and drains after activity stops. | Bar hanging downward from top, 0–100 % linear; `0 %` when untouched. | None (auto). |
+| **Clip depth** (Clipper) | Incoming peak `P_max` over rolling 300 ms (monotonic deque of per-frame max `|x|` across channels) at Clipper input; `raw_db = max(0, 20*log10(P_max / C_work))`; smoothed in dB by one-pole `tau = 300 ms` at clipper rate; snap to 0 when `< 0.01 dB`. | 300 ms rolling max + 300 ms smoothing. Zero when curve untouched (below `T_work` or below ceiling); disabled resets to 0. | Numeric uncapped dB, one decimal, ASCII (e.g. `+12.3 dB` / `0.0 dB`); no bar. | None (auto). |
+| **Limiter gain reduction** | Effective applied gain reduction: `GR = -20*log10(min_ch(g_eff_ch))` (worst channel, ≥ 0 dB; mono single channel). | Fast attack (instantaneous per processing block/sample); release one-pole `tau = 300 ms` in dB. | Bar hanging downward from top, scale 0 dB at top to −10 dB at bottom; numeric exact dB readout uncapped beyond −10 (one decimal). | None (auto). |
+| **Output peak** | Peak mode: sample peak `max|y_ch|` of the final output after final clamp (dBFS). True Peak mode: true-peak estimate `max|y4|` from a dedicated 4× monitor interpolator (same §3.5 FIR class) on the final clamped base-rate output (dBTP). | Fast attack (per block max); release one-pole `tau = 300 ms` in dB for the bar. Numeric hold = maximum since last reset, updated audio-side with lock-free max; floor display at −60.0; reset request consumed at block boundary. | Bar grows upward, scale −24…0 dB linear in dB; numeric hold down to −60.0, unit label `dBFS` (Peak) / `dBTP` (True Peak). | Click numeric hold resets; limiter mode switch resets hold; plugin/state prepare resets. |
+| **Pre-shaper over-0 lamp** | Sample peak immediately after Global Gain + Side Trim, on decoded L/R (mono single channel): trips on strictly `|x| > 1.0` (exactly 0 dBFS does not trip). Armed only while `ws_enable`; when OFF lamp is greyed/off and detector reset. | Hold `round(0.5 * sampleRate)` samples after last over sample, auto-release; no latch/reset; no numeric/bar. | Single red fault lamp in Waveshaper column, anchored to input/left edge; captions `Over 0 dB` and `Lower Gain/Side` (ASCII); grey/off when disarmed. | None (auto). |
+
+- Lock-free transport: audio-thread writes block maxima / smoothed values
+  to atomics; UI reads atomics on its 30 Hz timer. UI click sets an atomic
+  reset flag; audio thread consumes it at the next block boundary. No
+  message-thread reads of DSP buffers.
+- Output peak hold and mode switch: audio thread detects a limiter mode
+  change and clears the hold; UI reflects the cleared value at the next
+  poll.
+- `Clipper` readouts are zero when the Clipper is OFF; when enabled they
+  run at the clipper processing rate (4×).
+- No other meters exist (no loudness/LUFS, no plots).
+
+## 4. Plugin architecture
+
+- **`TryHardProcessor`** owns APVTS, parameter layout, state codec, the
+  DSP `Chain` object, and the message-thread 30 Hz timer (latency publish
+  + host display refresh). Buses: `BusesProperties().withInput("Input",
+  stereo, true).withOutput("Output", stereo, true)` plus mono layout
+  support via `isBusesLayoutSupported` (mono→mono, stereo→stereo).
+- **Audio thread:** `processBlock` reads parameter atomics into a plain
+  snapshot struct, checks channel layout and topology/latency targets,
+  runs fixed sub-blocks through `Chain`, updates meters, writes atomics.
+  Never allocates, computes layout, calls host notification, or touches
+  UI objects. `processBlockBypassed` copies input to output.
+- **`Chain`** encapsulates the stages, 4× resampler, topology routing,
+  transition state machine, final clamp and meter accumulators. Its
+  configuration is a value struct (sample rate, channel count, max block)
+  passed in `prepare`; all buffers allocated there.
+- **Parameters** (`parameters.{h,cpp}`): a single table of IDs, ranges,
+  defaults, units, automation flags and choice labels; APVTS layout built
+  from it. IDs/ranges are in §5.
+- **State** (`state.{h,cpp}`): APVTS ValueTree copy with a `stateVersion`
+  property; version 1 contains parameters only (including zoom). Unknown
+  version is ignored (current state retained).
+- **UI** (`TryHardEditor`): editor shell owns zoom transform of a child
+  `MainPanel` and the 30 Hz poll; `MainPanel` is pure drawing/control
+  components; `PanelLookAndFeel` holds scoped skins. No DSP calls from
+  message thread except parameter access and atomic reads.
+
+## 5. Parameters, state, smoothing
+
+All parameter IDs, ranges, defaults and automation flags (FR-11, FR-21):
+
+| ID | Type | Range / choices | Default | Automatable | Unit / label | Notes |
+|---|---|---|---|---|---|---|
+| `global_gain` | float | −24 … +24 | 0 | **yes** | dB / `Global Gain` | step 0.01; 20 ms one-pole linear gain |
+| `side_trim` | float | −3 … +3 | 0 | **yes** | dB / `Side Trim` | step 0.01; 20 ms one-pole k; mono inert |
+| `ws_enable` | bool | OFF / ON | OFF | no | `Waveshaper` | checkbox; default off; crossfade §3.7 |
+| `ws_steepness` | float | 0 … 100 | 0 | **yes** | % / `Steepness` | step 0.1; maps `s = value/100`; 20 ms smoothing |
+| `clip_enable` | bool | OFF / ON | OFF | no | `Clipper` | checkbox; default off |
+| `lim_mode` | choice | `Peak` (0), `True Peak` (1) | Peak | no | `Mode` | pill; path/latency transition §3.7 |
+| `lim_ceiling` | float | −3 … 0 | 0 | no | dBFS / `Ceiling` | step 0.01; immediate ceiling target |
+| `lim_release` | float | 10 … 1000 (log) | 100 | no | ms / `Release` | log mapping (100 ms midpoint); τ definition §3.6; coefficient smoothed 20 ms |
+| `lim_link` | float | 0 … 100 | 100 | **yes** | % / `Link` | step 0.1; maps `ℓ = value/100`; 20 ms smoothing |
+| `zoom` | choice | `75%`, `100%`, `125%`, `150%`, `200%` | 100% (index 1) | no | `Zoom` | UI only; persists (FR-29) |
+
+- APVTS `ParameterID` version hints all `1`; names plain ASCII, title
+  case as in FR; `AudioParameterChoiceAttributes().withAutomatable(false)`
+  / `AudioParameterFloatAttributes().withAutomatable(false)` for
+  UI-only controls; bools non-automatable except none (all four
+  automatable are Global Gain, Side Trim, Steepness, Link).
+- **State version 1:** `getStateInformation` writes the APVTS state
+  ValueTree with `stateVersion = 1`; `setStateInformation` validates the
+  version and applies all parameters (including zoom). Nothing else is
+  saved (no envelope/meter/limiter state; FR-3 persisted state is the
+  parameter set only). On load/prepare all smoothers snap to stored
+  targets and all DSP state resets, so load renders identically offline
+  or realtime and across hosts on the platform.
+- **Smoothing summary:** automatable continuous controls and Release
+  coefficient use per-sample one-pole; 20 ms unless stated; exact snap at
+  targets when within `1e-7` (or `1e-6` for unity gain/link) so neutral
+  values are exact and bit-exact paths exist. Mode/enable transitions are
+  §3.7 state machines; zoom is UI-only.
+
+## 6. UI specification (FR-23..FR-31; `doc/ai/visual-grammar.md`)
+
+Follows `visual-grammar.md` plus TryHard's owner-approved deviations:
+horizontal strip, no hero-central element, violet signature chrome,
+four amber rings, downward clip/GR meters, red over-0 fault lamp.
+
+### 6.1 Geometry (logical 100 % = 780 × 340)
+
+Owner accepted this initial size for M4 demo; exact geometry is the TS
+baseline subject to owner eyeball iteration at M4 (the grammar's
+iteration discipline). Panel logical coordinates:
+
+- Margins: 12 px left/right, 12 px top.
+- Stage strip: `y = 12 … 302` (290 px tall), six columns of height 290:
+  - five stage columns width 126, gap 10:
+    `Global Gain` x=12, `Side` x=148, `Waveshaper` x=284,
+    `Clipper` x=420, `Limiter` x=556;
+  - `Output` column width 76 at x=692 … 768.
+- Status bar: `y = 308 … 330` (22 px tall), x=12 … 768, 6 px below the
+  stage strip.
+- Stage column structure: violet header row (22 px) at the column top;
+  content area below. Controls and readouts stay inside their own column
+  rects (clamped text); no element overlaps a neighbor.
+- Editor shell: child `MainPanel` logical 780×340 with
+  `setTransform(AffineTransform::scale(z))`; editor `setSize(round(780*z),
+  round(340*z))`; editor itself stays at identity (same pattern as
+  MakeGain). Zoom levels 75/100/125/150/200 %; initial 100 % sets editor
+  size in the constructor (unchanged-value guard is not relied on).
+
+### 6.2 Appearance and skins
+
+- **Palette:** shared dark base; signature violet `#9b7ede` for
+  non-semantic chrome only (title, stage headers, hover/focus styling);
+  amber `#a8762a` thin ring around each of the four automatable rotaries
+  (Global Gain, Side Trim, Steepness, Link) and nowhere else; green
+  `#5e9e6f` running/on (checkbox tick fill, active pill side); slate
+  `#2c333c` off/rest; ice unused; red reserved for the over-0 fault lamp
+  (and faults); neutral meter data/track uses active text `#e8e4dc` /
+  inactive `#8a9099` / dark base — meters carry no state hue.
+- **Controls by nature:** continuous → rotary + caption below (title
+  case name + native unit); on/off → checkbox with caption below dimming
+  when off (green tick/slate track); limiter mode → sliding pill with
+  labels `Peak` / `True Peak`, active side green, caption never dims;
+  dependent control (Side Trim on mono) greys to alpha ≈0.35 and ignores
+  clicks (retains value; lights on stereo).
+- **Plain ASCII strings** for all drawn text; captions title case; units
+  native (`dB`, `dBFS`, `dBTP`, `ms`, `%`). No plots (FR-30).
+
+### 6.3 Column contents
+
+- **Global Gain:** amber-ringed rotary, caption `Global Gain` / `dB`.
+- **Side:** amber-ringed rotary, caption `Side Trim` / `dB`; mono grey
+  state per FR-28.
+- **Waveshaper:** checkbox caption `Waveshaper` (dims off);
+  amber-ringed rotary `Steepness` / `%`; over-0 lamp anchored to the
+  column's left/input edge with `Over 0 dB` and `Lower Gain/Side`; red
+  when lit, grey/off when disarmed.
+- **Clipper:** checkbox caption `Clipper` (dims off); clip-duty bar
+  hanging downward from top (0–100 %, caption/unit `Duty %`); clip-depth
+  numeric (caption `Depth dB`), no bar; both zero when untouched.
+- **Limiter:** mode pill `Peak` / `True Peak` (caption `Mode`, never
+  dims); non-automatable rotaries `Ceiling` / `dBFS`, `Release` / `ms`;
+  amber-ringed rotary `Link` / `%`; gain-reduction bar hanging downward
+  from top (0 at top to −10 dB at bottom, caption `GR dB`) with numeric
+  exact readout; no amber ring on non-automatable controls.
+- **Output:** header `Output`; upward output peak bar (−24…0 dB scale,
+  neutral fill) with numeric hold readout (`dBFS` in Peak, `dBTP` in
+  True Peak); click numeric to reset hold; reset on limiter mode switch.
+- **Status bar:** left build/version stamp (`TryHard v… · sha`, violet
+  chrome), right zoom selector (75/100/125/150/200 %, default 100 %),
+  title/headers violet. Values clamped inside their column; font can
+  shrink but never overwrite a neighbor.
+
+### 6.4 UI loop
+
+Editor timer 30 Hz: apply persisted zoom to child panel/editor size;
+read meter atomics and update bars/numerics/lamp states; reflect mono
+flag for Side Trim greying; parameter attachments handle user controls.
+No audio-thread interaction beyond atomics/APVTS parameter objects.
+Meter click reset sets the atomic reset flag; UI clears its own hold
+display on next poll/write.
+
+## 7. Testing strategy and TDD gates (FR-1, FR-2; AGENTS.md rule 8)
+
+- **Red/green discipline:** every test-covered application unit lands as
+  a RED commit (tests + honest compiling stub, failing checkpoint output
+  quoted) then a GREEN commit (implementation, same tests passing output
+  quoted). The owner reviews test assertions before implementation in
+  each milestone plan.
+- **Framework:** Catch2, JUCE-free DSP tests (link Catch2 only, fast);
+  sanitizer variant `KIT_SANITIZERS` compiles the test targets (and the
+  DSP source files they compile directly) with
+  `-fsanitize=address,undefined -fno-omit-frame-pointer -g`. Coverage
+  confirmed from the MakeGain/kit lane: ASan detects use-after-free
+  (reuse of deallocated memory), heap/stack/global buffer overflow and
+  double-free; UBSan detects undefined behaviour (signed overflow,
+  invalid shifts, misaligned access, out-of-bounds on fixed arrays).
+  LeakSanitizer is active on the Linux lanes; Apple Clang's ASan on macOS
+  has no LSan, so leak checking is a Linux-lane gate. Plugin targets are
+  not built under sanitizers (same as MakeGain); audio-thread paths are
+  covered through the JUCE-free DSP tests and stress tests. TryHard's
+  `tryhard_tests` target compiles its `src/dsp/` sources with the same
+  pattern so the sanitizer lane instruments the actual DSP code.
+  Optional plugin tests for APVTS/state round-trip. Test names
+  `tryhard.*`; lane checkpoints use
+  `scripts/check-all.sh --plugin tryhard` and `ctest --test-dir
+  build/<preset> -R '^tryhard\.'`.
+- **Determinism/chunking:** process the same signal in whole and split
+  blocks (including odd sizes) and assert bit-identical output; no
+  test depends on wall-clock/random.
+
+### Mandatory numerical-stability and contract test matrix
+
+**Waveshaper (M2; owner-mandated numerical stability gate):**
+
+- `s == 0` and `s < 1e-6` exact identity on a dense grid (positive,
+  negative, ±0, denormals/near-zero, ±1, ±24/+27 dBFS); no branch
+  evaluates `A(0)`; `s = 0` never produces NaN/Inf.
+- Silence→silence (`f(0)=0`), `f(±1)=±1` within double tolerance and
+  exact branch at ±1; odd symmetry across dense symmetric grid.
+- Monotonicity: dense grid `x ∈ [-largest, +largest]` including ±24/+27
+  dBFS; strict non-decreasing output; numeric/analytic derivative
+  `g'(u) >= 0.42` on [0,1] at worst steepness; derivative > 0 for u>1;
+  no folds/reversals.
+- Continuity/C1 at origin and at `u=1`: left/right values and slopes
+  match within tolerance; second derivative finite jump documented, no
+  discontinuity in value/slope; no hard corner.
+- Steepness sweep dense in `[0,1]` plus near-zero (`1e-6, 1e-5, ...`),
+  near-one, exactly 1; no NaN/Inf; continuity of `f_s(x)` as `s→0` to
+  identity on compact x; `A` finite on all evaluated positive s.
+- Shape invariants: for `s > 0` and `0<u<1`, `g_s(u) > u`; at `s=1`
+  quiet lift ≈+0.25 dB at −40 dBFS and mid lift ≈+3 dB around
+  −12…−6 dBFS within stated tolerances; for `u>1`, `g_s(u)>1`,
+  monotone rising toward finite `A(s)` with `A(1)=C` (+3 dBFS) and
+  `A(s)>C` for `s<1`.
+- Float-vs-double comparison: kernel in double vs float reference within
+  tolerance; no NaN/Inf for all finite test inputs; output deterministic
+  across chunking and sample rates.
+
+**Clipper (M2/M3):** below `T` bit-exact identity; ceiling never exceeded
+(dense inputs incl ±24 dBFS); odd symmetry; monotonic; C1 value/slope
+matches at `T` and upper knee edge; flat at `C` above edge; exact
+constants; no NaN/Inf; float/double tolerance; per-channel independence;
+after 4× downsample (M3) adversarial flat-topped signals never exceed
+contract ceiling after clamp; record guard value, clamp activation count,
+alias/ringing floor. Stage OFF bit-exact identity test.
+
+**Global Gain / Side Trim (M1):** range endpoints, 0 dB exact identity
+(after snap), ±24/±3 dB values; Side Trim mono sum invariant
+`L'+R'=2M`; L==R stereo unchanged at 0 dB; mono bus bit-exact
+pass-through; smoothing has no step (monotone bounded per-sample change);
+automation at rapid rate no clicks/NaN; chunk invariance.
+
+**Limiter (M1 Peak; M3 True Peak):**
+
+- Ceiling: dense impulses, DC, sines, square, noise, ramps at ceilings
+  0, −0.5, −1, −3 dBFS; Peak output sample `|y| <= C` mathematically
+  after clamp; no overshoot from attack/release; below-ceiling signal no
+  gain reduction (unity gain exact after lookahead; Peak bit-exact
+  multiply by 1.0).
+- Release: measure recovery time constant: at `R=100 ms`, 63.2 %
+  recovery at ~100 ms; `R=10` and `R=1000 ms` endpoints; monotonic
+  with R; coefficient smoothing no step; release starts after peak
+  output.
+- Lookahead/latency: impulse at output after exactly `L` (Peak base) or
+  `64+L` (True Peak / Peak nonlinear) base samples; lookahead warning
+  gain reduction begins before peak; no output before latency; reported
+  `getLatencySamples` matches formula for every mode/active state and
+  sample rate.
+- Link: `ℓ=0` channels independent (gain differences preserved when one
+  channel peaks); `ℓ=1` both channels same gain = min; `ℓ=0.5` matches
+  `GR_own + 0.5*(GR_shared-GR_own)` tolerance; ceiling holds at every
+  ℓ; mono link irrelevant; automation of Link smooth.
+- Peak/True Peak paths: True Peak inter-sample test signals (phase-
+  shifted fs/4 and 997 Hz sines, clipped bright signals, flat tops) at
+  44.1/48/96 kHz: output true peak ≤ contract ceiling by independent
+  reference estimator (M3 exit gate); sample clamp exact; oversampler
+  DC gain 1.0, stopband/image rejection, linear-phase symmetry,
+  round-trip latency exactly 64 base samples.
+- Topology/transitions: host bypass bit-exact; WS/Clip OFF bit-exact
+  stage output; enable/disable crossfade continuous (bounded sample
+  discontinuity), topology fade-swap-fade no click, latency atomic
+  updates, meter hold reset on mode switch; rapid toggle stress no
+  NaN/Inf/leak/double-free (sanitizer).
+- Smoothing/state: state version round-trip includes all ten parameters
+  (incl. zoom), defaults FR-11, unknown version ignored; smoothers snap
+  on prepare/load; offline == realtime chunks.
+
+**Meters (M2/M4):** duty window 300 ms exact fraction/count; clears to
+zero; depth formula/clamp/smoothing zero when untouched; GR worst-channel
+and scaling 0…−10/numeric beyond; output peak bar scale and 300 ms
+release; hold reset click and mode-switch reset; over-0 lamp strictly
+`>1.0` (1.0 exact does not trip), armed only WS ON, 500 ms sample-based
+hold; atomics no locks; disabled stages read zero; no meter changes
+audio (bit-exact audio with/without meter reads).
+
+**Host/manual matrix (M4):** Reaper macOS/Linux and Ardour macOS/Linux
+on preset artifacts; AU best-effort smoke; offline vs realtime playback
+comparison (FR-2); persistence across instance/session restart (FR-3);
+host bypass (FR-10); control/meter behavior at all zoom steps; mono bus
+Side Trim grey/live; monitor ceiling for setting values; shell commands
+logged with quoted checkpoint summaries.
+
+## 8. Milestones and exit criteria (FR mapping)
+
+Each milestone runs in its own fresh session on a branch `tryhard-mN`
+from the then-current merged `main`, with an `mN-plan.md` (goal, exit
+criteria, branch/base, commit breakdown, checkpoints) approved before
+coding. Tags are owner-only; milestone exits prepare version truth and
+release notes. Milestones map to minor versions except the full-contract
+major:
+
+| Milestone | Goal / scope | Exit criteria (FR) | Version at exit (owner tag) |
+|---|---|---|---|
+| **M0 — scaffold, identity, plumbing** | Plugin directory/CMake, identity metadata, buses (mono/stereo), parameter table/APVTS, state v1, host bypass, test scaffold, SPDX headers, AGPLv3 notices, lane wiring (`tryhard_dev`, `check-all --plugin tryhard`), CHANGELOG/initial docs. | Builds VST3/CLAP/AU in macOS preset; plugin loads with identity; `tryhard.*` test lane green; state round-trip all ten params/defaults; host bypass bit-exact; params persistence (FR-3, FR-5, FR-6, FR-7, FR-8, FR-10, FR-11, FR-21 metadata, FR-22 buses). | `tryhard-v0.1.0` |
+| **M1 — core chain, Peak limiter** | Global Gain, Side Trim (mono inert logic), Peak limiter (ceiling/release/link, lookahead, final clamp), 20 ms smoothing, latency reporting Peak, GR/output meter detector internals; red/green tests. | FR-12, FR-13, FR-14 DSP/processor behavior, FR-18 Peak limiter behavior, FR-19 link (min+dB), FR-4 Peak latency, FR-21 DSP automation smoothing, FR-1/FR-2 tests; limiter ceiling/release/link/latency/state tests green. True Peak mode selection may persist but processes as Peak until M3. | `tryhard-v0.2.0` |
+| **M2 — Waveshaper + Clipper** | Waveshaper curve + numerical stability TDD; Clipper sine knee + ceiling proof; base-rate Peak integration of both stages (no oversampling yet); clip duty/depth detector internals; `plugins/tryhard/doc/human/waveshaper.md` human doc delivered; tests. | FR-15, FR-16 with full stability matrix, FR-17 static ceiling/knee, FR-20 stage bypass bit-exact, FR-25 detector math; owner reviews assertions before implementation; human waveshaper doc current; curve tests green under sanitizers. | `tryhard-v0.3.0` |
+| **M3 — True Peak + oversampling** | Shared 4× polyphase FIR resampler; Peak nonlinear path becomes 4× through WS/Clip then downsampled; True Peak mode runs whole WS/Clip/Limiter path at 4×; guards + final base-rate clamp; topology transitions/latency updates; true-peak meter source; M2 ceiling tests re-run after decimation; adversarial ceiling/aliasing measurements recorded and guard values finalized. | FR-4 latency matrix; FR-17/18/20 ceilings after decimation; FR-18 True Peak mode with dBTP ceiling gate; FR-1 click-free topology transitions; FR-25/26/27 meter sources available; oversampler tests green. | `tryhard-v0.4.0` |
+| **M4 — panel, meters, host matrix, full contract** | 780×340 panel + all controls/meters/over-0 lamp/violet grammar; zoom child transform; 30 Hz readout loop; manual host matrix (Reaper/Ardour macOS+Linux; AU best-effort); user docs (usage/install/build/code-tour), CHANGELOG, release table; owner eyeball iterations (size/visual). | Full FR contract: FR-1…FR-31 checked; FR-23..FR-31 UI/zoom/meters/lamp; FR-4 host latency matrix; FR-5/6 formats/platforms; FR-3 persistence; manual host matrix + offline/realtime evidence; `check-all.sh --plugin tryhard` green; release-table prepared for owner cut. | `tryhard-v1.0.0` |
+
+- M2's base-rate integration is an intermediate milestone state; M3 is
+  the milestone that installs the single-4× architecture of §3.5 and
+  re-verifies the Clipper ceiling after decimation. No milestone claims
+  a full FR contract before M4.
+- Milestone plans record commit breakdowns (atomic; source commits keep
+  the per-commit eyeball gate; docs-only commits may land directly per
+  AGENTS.md rule 4).
+
+## 9. Risks and handling
+
+| Risk | Handling |
+|---|---|
+| FIR decimation ringing exceeds Clipper/Limiter ceilings | Guard margins inside 4× paths + always-on final base-rate clamp at the stricter active ceiling (§3.4/§3.5); adversarial ceilings tests are M2/M3 exit gates; guard constants tuned by recorded measurement; no "bleeding" above configured ceiling. |
+| Guard makes steady peaks sit slightly below contract ceiling | Clipper guard provisional 0.05 dB (working ceiling ≥ −0.15 dBFS, owner cap); no Waveshaper guard; True Peak limiter guard provisional 0.10 dB; tuned to minimum passing measurements; documented in TS/decision log; final base-rate clamp remains strict. |
+| True-peak ceiling after final decimation (inter-sample) | 4× module guard + final base-rate clamp; M3 independent true-peak reference tests on phase-rotated/inter-sample workloads must pass before exit; guard raised if needed. |
+| Latency changes when toggling Peak nonlinear stages or Limiter Mode | Deterministic formula plus fade-to-zero topology swap and message-thread `setLatencySamples` publish; tests verify exact sample delay and host update; Fade masks audio discontinuity. |
+| 4× double-precision CPU on Asahi/Linux arm64 | Polyphase FIR keeps cost ~260 mult per pass per channel; measure M3 CPU; no arch intrinsics; plain portable loops first; optimize only with measured need. |
+| Waveshaper numerical cliff near Steepness 0 | `s == 0` branch, `s < 1e-6` guard, `expm1` stable forms; dense numerical TDD gate before implementation; float/double comparison tests. |
+| Hidden ceiling overshoot in smoothing/rounding | `g_safe = min(g_raw, r[k])`; final hard clamp always active; tests assert exact ceiling in dense adversarial suites. |
+| Mono/stereo layout mis-detection or stale Side Trim UI | Atomic mono flag updated per block/prepare; DSP pass-through on mono; UI polls 30 Hz; tests for mono bus and layout switch. |
+| Meter thread-safety/click latency | Lock-free atomics only, audio writes/UI reads; reset flags consumed audio-side; no allocation or locks in audio path; sanitizer tests. |
+| Panel size/styles differ from owner expectation | 780×340 logical baseline fixed; M4 owner eyeball iterations per visual-grammar process; clamps keep text in columns at every zoom. |
+| Third-party provenance/attribution confusion | Reuse permitted for AGPLv3-compatible sources (LSP LGPL-3.0-or-later, Airwindows MIT verified); §2.3 rule + §2.4 provenance table; every import carries provenance row, headers and licence text. |
+
+## 10. Decision log and FR §11 resolution
+
+### 10.1 Owner rulings already in the decision register
+
+`doc/ai/decisions.md` records (newest first, dated 2026-12-26/27):
+host identity; reuse permitted for AGPLv3-compatible sources with
+attribution (supersedes the reference-only row; LSP LGPL-3.0-or-later
+and Airwindows MIT eligible, study/reuse allowed); Clipper fixed
+−0.1 dBFS with 0.25 dB sine knee and 0.05 dB working guard (working
+ceiling ≥ −0.15 dBFS); True Peak 4× ITU-style linear-phase FIR
+(superseded architecture row); limiter link shared worst-case linear
+gain (minimum of the two = greater attenuation, max reduction) + dB
+blend; limiter ceiling threshold + Release rotary 10–1000 ms
+log/default 100 ms non-automatable; waveshaper above-0 +3 dBFS
+asymptote; S-shaped Waveshaper curve; meter scales/duty/depth/30 Hz;
+ceilings hard at output via guard + final base-rate clamp, no
+Waveshaper guard and no per-stage guard cascade; oversampling
+architecture fixed 4×, dedicated to True Peak and shared by nonlinear
+stages in Peak; pre-shaper over-0 lamp; panel strip layout; new-plugin
+workflow. Where this TS adds
+implementation constants (FIR taps, lookahead 1.5 ms, 20 ms smoothing,
+300 ms meter windows, panel grid), those are TS decisions frozen with
+this document, not product rulings; the owner may veto at review.
+
+### 10.2 FR §11 open items resolved
+
+| FR §11 item | Resolution | Section |
+|---|---|---|
+| Third-party code and licence compatibility | Reuse-first per FR §11: LSP LGPL-3.0-or-later and Airwindows MIT are AGPLv3-compatible and eligible for reuse/study with attribution; no new deps; provenance rule + table recorded; no third-party DSP imported at v0.1. | §2 |
+| Mono / stereo bus handling | Buses accept mono→mono and stereo→stereo only; layout read per block + atomic mono flag; Side Trim bypass on mono, grey/blocked UI, lives again on stereo; no no-side detector. | §3.1, §3.2, §6 |
+| Waveshaper curve | Original S-curve derivation with cited textbook building blocks, constants, `expm1` stability/threshold rationale, identity branch, low-level alias discussion, C1/monotonicity/endpoints/asymptote proofs/tests; cost; human doc M2. | §3.3 |
+| Clipper kernel | Fixed sine-knee formula C/T/K, C1 monotone ceiling proof, below-knee identity; 0.05 dB working guard (working ceiling ≥ −0.15 dBFS) + strict final clamp; no Waveshaper guard; LSP sine-knee checked for fit but independently written. | §3.4, §3.5 |
+| LSP Clipper link | `slink` affects sidechain/ODP detector, not clip curve; no clipper link in TryHard; limiter link independently implemented. | §2.2, §3.6 |
+| Limiter | Peak and True Peak detectors, 4× BS.1770-style FIR, ceiling/lookahead/attack/release law, link min+dB, latency matrix (FR-4), guards/clamp. | §3.5, §3.6 |
+| Oversampling / aliasing policy | Fixed 4×: dedicated True Peak all-through path; Peak shared 4× for WS/Clip only when active; all-off Peak no resampler; 257-tap FIR, 64-sample base roundtrip latency; guard/clamp; CPU risk; tests. | §3.5, §7, §9 |
+| Metering mechanics | Exact windows/ballistics for duty/depth/GR/output/lamp; atomics transport; 30 Hz UI poll. | §3.8, §6.4 |
+| Host identity and parameter plumbing | Identity values; ten parameter IDs/ranges/defaults/automation; state v1 params only incl. zoom; 20 ms smoothing; state load snap. | §1, §5 |
+| Panel implementation | 780×340 logical grid/columns, violet palette rule, amber rings, meter drawing/skins, zoom child transform, ASCII strings, four automation rings. | §6 |
+
+### 10.3 Open items
+
+None at TS freeze. All non-product technical choices are fixed above;
+implementation measurement constants (guard dB, filter/alias evidence)
+are verification gates in M2/M3 with the initial values stated in §3.4
+and §3.5, and guard values only move in the safe direction (more margin)
+unless the owner rules otherwise. Owner freeze of this TS closes stage 2;
+stage 3 implementation starts only on explicit owner "go".

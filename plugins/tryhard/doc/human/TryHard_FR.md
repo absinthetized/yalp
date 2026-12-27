@@ -67,7 +67,8 @@ subtle.
   host on the same platform yields identical state. Persisted state is
   the parameter set only.
 - **FR-4 Latency reporting** — any processing delay is reported to the
-  host and is deterministic for the active limiter mode; host delay
+  host and is deterministic for the active limiter mode and oversampling
+  state (whether a nonlinear stage is active in Peak mode); host delay
   compensation aligns the output.
 
 ## 4. Distribution, formats, platforms
@@ -191,7 +192,9 @@ Parameter summary:
   symmetric about zero (no even-order/DC bias). The knee is small enough
   that the stage behaves as a clipper, not as a saturator or limiter (it
   does not bend signal well below the ceiling), and its width is not a
-  user parameter. Processing is memoryless per-sample, per channel.
+  user parameter. Processing is memoryless per-sample, per channel. The
+  ceiling guarantee holds at the plugin output after any oversampling
+  decimation.
 - **FR-18 Limiter mode, ceiling and release** — always in the path.
   **Mode** is a two-state modality: **Peak** (default, sample-peak
   limiting) or **True Peak** (inter-sample-aware limiting). **Ceiling**
@@ -203,7 +206,8 @@ Parameter summary:
   sets how fast gain reduction recovers after peaks fall below the
   ceiling. Attack/lookahead, detector and oversampling details are
   technical specification items. No other limiter character controls
-  exist; mode, ceiling and release are not automatable.
+  exist; mode, ceiling and release are not automatable. The ceiling
+  guarantee holds at the plugin output after any oversampling decimation.
 - **FR-19 Limiter channel link** — continuous **0–100 %**, default
   **100 %**. At 100 % gain reduction is fully shared between channels
   (stereo-linked, image stays put); at 0 % the channels limit

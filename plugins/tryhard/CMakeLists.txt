@@ -112,7 +112,9 @@ add_executable(tryhard_tests
   tests/dsp/framework_sanity.cpp
   tests/dsp/smoother_test.cpp
   tests/dsp/gain_stage_test.cpp
-  src/dsp/gain_stage.cpp)
+  tests/dsp/limiter_test.cpp
+  src/dsp/gain_stage.cpp
+  src/dsp/limiter.cpp)
 
 target_include_directories(tryhard_tests PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/src/dsp)
@@ -138,6 +140,7 @@ endif()
 add_test(NAME tryhard.framework COMMAND tryhard_tests "[framework]")
 add_test(NAME tryhard.smoother  COMMAND tryhard_tests "[smoother]")
 add_test(NAME tryhard.gain      COMMAND tryhard_tests "[gain]")
+add_test(NAME tryhard.limiter   COMMAND tryhard_tests "[limiter]")
 
 # --- JUCE-linked plumbing tests (state/parameters/buses/bypass) --------------
 # Plugin targets are not built under sanitizers (TS §7); this target links

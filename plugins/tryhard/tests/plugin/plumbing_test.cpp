@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 yalp authors
 //
-// tests/plugin/plumbing_test.cpp — TryHard M0 RED assertions for the
+// tests/plugin/plumbing_test.cpp — TryHard M0/M1 assertions for the
 // parameter table/defaults (TS §5, FR-11, FR-21) and state version 1
-// round-trip/version rejection (TS §4/§5, FR-3).
+// round-trip/version rejection (TS §4/§5, FR-3). M1 replaces ws_enable
+// with lim_character (ten IDs unchanged).
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -16,8 +17,8 @@
 namespace
 {
 const std::array<const char*, 10> kIds {
-    "global_gain", "side_trim", "ws_enable", "ws_steepness", "clip_enable",
-    "lim_mode", "lim_ceiling", "lim_release", "lim_link", "zoom"
+    "global_gain", "side_trim", "ws_steepness", "clip_enable", "lim_mode",
+    "lim_ceiling", "lim_release", "lim_character", "lim_link", "zoom"
 };
 
 bool approx (float actual, float expected, float tolerance = 1.0e-3f)
@@ -63,12 +64,12 @@ void checkDefaults (TryHardProcessor& processor)
 {
     CHECK (approx (rawValue (processor, "global_gain"), 0.0f));
     CHECK (approx (rawValue (processor, "side_trim"), 0.0f));
-    CHECK (approx (rawValue (processor, "ws_enable"), 0.0f));
     CHECK (approx (rawValue (processor, "ws_steepness"), 0.0f));
     CHECK (approx (rawValue (processor, "clip_enable"), 0.0f));
     CHECK (approx (rawValue (processor, "lim_mode"), 0.0f));
     CHECK (approx (rawValue (processor, "lim_ceiling"), 0.0f));
     CHECK (approx (rawValue (processor, "lim_release"), 100.0f));
+    CHECK (approx (rawValue (processor, "lim_character"), 2.0f));
     CHECK (approx (rawValue (processor, "lim_link"), 100.0f));
     CHECK (approx (rawValue (processor, "zoom"), 1.0f));
 }
@@ -77,12 +78,12 @@ void fillNonDefaults (TryHardProcessor& target)
 {
     setPhysicalValue (target, "global_gain", 3.0f);
     setPhysicalValue (target, "side_trim", -1.25f);
-    setPhysicalValue (target, "ws_enable", 1.0f);
     setPhysicalValue (target, "ws_steepness", 12.5f);
     setPhysicalValue (target, "clip_enable", 1.0f);
     setPhysicalValue (target, "lim_mode", 1.0f);
     setPhysicalValue (target, "lim_ceiling", -0.75f);
     setPhysicalValue (target, "lim_release", 500.0f);
+    setPhysicalValue (target, "lim_character", 3.0f);
     setPhysicalValue (target, "lim_link", 25.0f);
     setPhysicalValue (target, "zoom", 0.0f);
 }
@@ -91,12 +92,12 @@ void checkNonDefaultsRetained (TryHardProcessor& target)
 {
     CHECK (approx (rawValue (target, "global_gain"), 3.0f));
     CHECK (approx (rawValue (target, "side_trim"), -1.25f));
-    CHECK (approx (rawValue (target, "ws_enable"), 1.0f));
     CHECK (approx (rawValue (target, "ws_steepness"), 12.5f));
     CHECK (approx (rawValue (target, "clip_enable"), 1.0f));
     CHECK (approx (rawValue (target, "lim_mode"), 1.0f));
     CHECK (approx (rawValue (target, "lim_ceiling"), -0.75f));
     CHECK (approx (rawValue (target, "lim_release"), 500.0f));
+    CHECK (approx (rawValue (target, "lim_character"), 3.0f));
     CHECK (approx (rawValue (target, "lim_link"), 25.0f));
     CHECK (approx (rawValue (target, "zoom"), 0.0f));
 }
@@ -121,12 +122,12 @@ TEST_CASE ("parameters: ten parameters with TS section 5 IDs and names", "[param
     const std::array<std::pair<const char*, const char*>, 10> names {{
         { "global_gain", "Global Gain" },
         { "side_trim", "Side Trim" },
-        { "ws_enable", "Waveshaper" },
         { "ws_steepness", "Steepness" },
         { "clip_enable", "Clipper" },
         { "lim_mode", "Mode" },
         { "lim_ceiling", "Ceiling" },
         { "lim_release", "Release" },
+        { "lim_character", "Character" },
         { "lim_link", "Link" },
         { "zoom", "Zoom" }
     }};
@@ -163,11 +164,12 @@ TEST_CASE ("parameters: types match TS section 5", "[parameters]")
         CHECK (dynamic_cast<juce::AudioParameterFloat*> (
                    apvts.getParameter (id)) != nullptr);
 
-    for (const auto* id : { "ws_enable", "clip_enable" })
-        CHECK (dynamic_cast<juce::AudioParameterBool*> (
-                   apvts.getParameter (id)) != nullptr);
+    CHECK (apvts.getParameter ("ws_enable") == nullptr);
 
-    for (const auto* id : { "lim_mode", "zoom" })
+    CHECK (dynamic_cast<juce::AudioParameterBool*> (
+               apvts.getParameter ("clip_enable")) != nullptr);
+
+    for (const auto* id : { "lim_mode", "lim_character", "zoom" })
         CHECK (dynamic_cast<juce::AudioParameterChoice*> (
                    apvts.getParameter (id)) != nullptr);
 }
@@ -218,6 +220,16 @@ TEST_CASE ("parameters: ranges, steps, choices and log release mapping", "[param
     CHECK (mode->choices[1] == "True Peak");
     CHECK (mode->getIndex() == 0);
 
+    auto* character = dynamic_cast<juce::AudioParameterChoice*> (
+        apvts.getParameter ("lim_character"));
+    REQUIRE (character != nullptr);
+    REQUIRE (character->choices.size() == 4);
+    CHECK (character->choices[0] == "Aggressive");
+    CHECK (character->choices[1] == "Quick");
+    CHECK (character->choices[2] == "Smooth");
+    CHECK (character->choices[3] == "Calm");
+    CHECK (character->getIndex() == 2);
+
     auto* zoom = dynamic_cast<juce::AudioParameterChoice*> (
         apvts.getParameter ("zoom"));
     REQUIRE (zoom != nullptr);
@@ -250,12 +262,12 @@ TEST_CASE ("state: version 1 round-trips all ten parameters", "[state]")
     TryHardProcessor source;
     setPhysicalValue (source, "global_gain", 12.34f);
     setPhysicalValue (source, "side_trim", -2.5f);
-    setPhysicalValue (source, "ws_enable", 1.0f);
     setPhysicalValue (source, "ws_steepness", 75.5f);
     setPhysicalValue (source, "clip_enable", 1.0f);
     setPhysicalValue (source, "lim_mode", 1.0f);
     setPhysicalValue (source, "lim_ceiling", -1.5f);
     setPhysicalValue (source, "lim_release", 250.0f);
+    setPhysicalValue (source, "lim_character", 3.0f);
     setPhysicalValue (source, "lim_link", 42.5f);
     setPhysicalValue (source, "zoom", 3.0f);
 
@@ -289,6 +301,7 @@ TEST_CASE ("state: version 1 round-trips all ten parameters", "[state]")
     }
     for (const auto* id : kIds)
         CHECK (savedIds.contains (id));
+    CHECK_FALSE (savedIds.contains ("ws_enable"));
 
     TryHardProcessor restored;
     restored.setStateInformation (blob.getData(),

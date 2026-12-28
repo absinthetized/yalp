@@ -1,18 +1,21 @@
-# TryHard release table — milestone to tag
+# TryHard release table — milestones (tags deferred)
 
-TryHard's milestone→version mapping (TryHard_TS-v0.1.md §8). The
-repo-wide rules (branches, per-plugin tags, pre-tag gate) live in
+TryHard's milestone list (TryHard_TS-v0.1.md §8). The repo-wide rules
+(branches, per-plugin tags, pre-tag gate) live in
 [`doc/ai/release-model.md`](../../../../doc/ai/release-model.md).
 
-Tag names are `tryhard-vX.Y.Z`.
+Development is untagged: no tag, no version bump and no `CHANGELOG.md`
+until the release milestone (M5). Tag names, when the owner cuts the
+first one, will be `tryhard-vX.Y.Z`.
 
 | Milestone | Tag | Content |
 |---|---|---|
-| M0 | `tryhard-v0.1.0` | plugin scaffold, identity, parameter/state plumbing, mono/stereo buses, bit-exact host bypass |
-| M1 | `tryhard-v0.2.0` | core chain + Peak limiter (Global Gain, Side Trim, Peak limiter, 20 ms smoothing, latency) |
-| M2 | `tryhard-v0.3.0` | Waveshaper + Clipper (base-rate integration, knees/ceiling, detector internals) |
-| M3 | `tryhard-v0.4.0` | True Peak + 4× oversampling (shared polyphase resampler, topology transitions, latency matrix) |
-| M4 | `tryhard-v1.0.0` | 780×340 panel, meters, host matrix, full FR contract |
+| M0 | untagged | plugin scaffold, identity, parameter/state plumbing, mono/stereo buses, bit-exact host bypass |
+| M1 | untagged | core chain + Peak limiter (Global Gain, Side Trim, Peak limiter, 20 ms smoothing, latency); first multiarch checkpoint (Linux arm64 + x64) |
+| M2 | untagged | Waveshaper (base-rate integration, stability matrix, `waveshaper.md`) |
+| M3 | untagged | Clipper (sine knee, ceiling, base-rate integration, clip duty/depth detectors) |
+| M4 | untagged | True Peak + 4× oversampling (shared polyphase resampler, topology transitions, latency matrix, guard values finalized) |
+| M5 | first tag (owner cut) | 780×340 panel, meters, host matrix, full FR contract — first user-usable release |
 
-`tryhard-v1.0.0` triggers on substance, not schedule: the first
-milestone that completes the entire frozen FR contract is the major.
+The first tag triggers on substance, not schedule: the milestone that
+completes the entire frozen FR contract is the release.

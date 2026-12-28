@@ -33,7 +33,7 @@ TryHard (`plugins/tryhard/doc/ai/`):
 |---|---|
 | [`TryHard_TS-v0.1.md`](../../plugins/tryhard/doc/ai/TryHard_TS-v0.1.md) | technical spec + decision log |
 | [`m0-plan.md`](../../plugins/tryhard/doc/ai/m0-plan.md) | M0 plan, assertions and checkpoints |
-| [`release-table.md`](../../plugins/tryhard/doc/ai/release-table.md) | TryHard milestone → tag table |
+| [`release-table.md`](../../plugins/tryhard/doc/ai/release-table.md) | TryHard milestone list (tags deferred until release) |
 
 ## Human snapshots
 

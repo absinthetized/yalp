@@ -37,15 +37,13 @@ Platforms: macOS arm64, Linux aarch64 (Fedora Asahi), Linux x86_64
 
 **TryHard** docs (plugin shell): [behavioural contract](plugins/tryhard/doc/human/TryHard_FR.md),
 [code tour](plugins/tryhard/doc/human/code-tour.md),
-[technical spec](plugins/tryhard/doc/ai/TryHard_TS-v0.1.md),
-[changelog](plugins/tryhard/CHANGELOG.md).
+[technical spec](plugins/tryhard/doc/ai/TryHard_TS-v0.1.md).
 
 Agent/owner process material (plans, decision registers, the visual
 grammar, release rules): [`doc/ai/`](doc/ai/) — append-only ledgers by
 design; `doc/human/` above is always the current-state snapshot.
 
-See [`plugins/makegain/CHANGELOG.md`](plugins/makegain/CHANGELOG.md) and
-[`plugins/tryhard/CHANGELOG.md`](plugins/tryhard/CHANGELOG.md) for what changed per release.
+See [`plugins/makegain/CHANGELOG.md`](plugins/makegain/CHANGELOG.md) for what changed per release.
 
 ## Acknowledgements
 

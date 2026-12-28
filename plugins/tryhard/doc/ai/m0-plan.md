@@ -201,3 +201,15 @@ covered by `tryhard.identity` to catch CMake/define typos early.
   owner-run/pre-PR where needed; macOS preset is the M0 exit criterion.
 - Tag `tryhard-v0.1.0` and PR/merge are owner-only after checkpoints go
   green.
+
+## Post-exit addendum (2026-12-28)
+
+- **Owner host check (Tier 2):** the macOS CLAP loads in Reaper, the
+  parameter system works, and values reload correctly in a new session.
+- **No tag cut:** per the 2026-12-28 ruling (`doc/ai/decisions.md`),
+  TryHard development is untagged until the release milestone — no
+  `tryhard-v0.1.0` tag and no version bump; the C4 `CHANGELOG.md` was
+  deleted with the TS amendment, and the "Tag `tryhard-v0.1.0`" line
+  above is superseded.
+- **Multiarch:** Linux arm64 lane ran green at M0 (configure, build,
+  ctest, sanitizer preset); first x64 lane at M1.

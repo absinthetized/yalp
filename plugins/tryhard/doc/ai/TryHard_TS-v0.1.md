@@ -3,7 +3,8 @@
 > **Audience: AI/owner process material.** Technical spec + decision log +
 > milestone roadmap. Humans: start at the docs map.
 >
-> Version: v0.1 — 2026-12-27.
+> Version: v0.1 — 2026-12-27; amended 2026-12-28 (Clipper milestone,
+> untagged development, multiarch timing).
 > Source of truth: [../human/TryHard_FR.md](../human/TryHard_FR.md) (the
 > contract). Owner rulings live in [doc/ai/decisions.md](../../../../doc/ai/decisions.md);
 > this document holds the implementation decisions that resolve FR §11.
@@ -34,7 +35,7 @@ Plugin target identity (M0; from `doc/ai/decisions.md` 2026-12-26):
 | `PLUGIN_CODE` | `TryH` |
 | CLAP extension | `CLAP_ID "org.yalp.tryhard"`, `CLAP_FEATURES audio-effect` |
 | Formats | `VST3 AU` in `juce_add_plugin`; CLAP via `clap_juce_extensions_plugin`; `IS_SYNTH FALSE`, no MIDI, no standalone |
-| Version truth | `project(TryHard VERSION x.y.z)` in `plugins/tryhard/CMakeLists.txt` |
+| Version truth | `project(TryHard VERSION x.y.z)` in `plugins/tryhard/CMakeLists.txt`; development marker only until the release milestone (§8 — no tag and no CHANGELOG.md before it) |
 | Build stamp | `TRYHARD_BUILD_SHA` compiled in from git short sha (`unknown` outside a checkout; `+dirty` only for tracked-file modifications), same pattern as MakeGain |
 
 Directory shape:
@@ -42,7 +43,6 @@ Directory shape:
 ```
 plugins/tryhard/
 ├── CMakeLists.txt
-├── CHANGELOG.md
 ├── src/
 │   ├── dsp/                 # JUCE-free; pure C++20
 │   │   ├── constants.h      # curve/guard/meter constants, all in one place
@@ -370,7 +370,7 @@ Properties proved/checked by tests (§7):
     level is around −80 dBFS before the 0.25 dB lift, and the shared 4×
     path's 257-tap FIR (≈ 85 dB stopband) removes imaging. Quiet signals
     are lifted by ≤ 0.25 dB, not gated; there is no DC term (odd
-    symmetry) and the M3 alias-floor measurement records the residual
+    symmetry) and the M4 alias-floor measurement records the residual
     (see §7).
 - **Parameter mapping:** Steepness 0…100 % with 0.1 % parameter step;
   smoothed 20 ms one-pole in `s`. While the stage is OFF the smoother
@@ -437,12 +437,12 @@ else
   inside the 4× path. After decimation, a base-rate hard clamp at the
   **contract** ceiling (later the final clamp at min(active ceilings),
   §3.5) enforces `|y| <= C_clip` exactly. The guard is tuned by recorded
-  M2/M3 measurements (adversarial flat-topped signals at 44.1/48/96 kHz);
+  M3/M4 measurements (adversarial flat-topped signals at 44.1/48/96 kHz);
   the owner-set ceiling on the guard is −0.15 dBFS working ceiling
   (guard ≤ 0.05 dB); going lower needs a new owner ruling. It is never
   allowed to remove the final clamp. Tests verify the contract ceiling
   after downsampling on every path. (When the guard is zero or base-rate
-  M2 phase applies, `C_work == C_clip`, `T_work == T_clip`.)
+  M3 phase applies, `C_work == C_clip`, `T_work == T_clip`.)
 - **No Waveshaper guard:** the Waveshaper has no ceiling (it deliberately
   maps above 0 dBFS toward its +3 dBFS asymptote), and inside the shared
   4× path there is no decimation between Waveshaper and Clipper. No
@@ -536,7 +536,7 @@ never cascaded resamplers.
 
    It only catches residual FIR ringing, rounding or smoothing residue;
    it is always active and cannot be disabled. Tests measure how often it
-   is active; the M2/M3 evidence tunes the guard values within the
+   is active; the M3/M4 evidence tunes the guard values within the
    recorded limits. A Peak-mode Clipper path also applies the same
    base-rate clamp at `C_clip` immediately after its downsample, before
    the base-rate limiter, so the limiter sees a clean clipper result.
@@ -544,14 +544,14 @@ never cascaded resamplers.
    tests verify the output's true peak with an independent 4×/8×
    reference estimator on adversarial inter-sample-peak signals (fs/4
    and 997 Hz sines with phase shifts, clipped bright waves, square-like
-   flat tops) at 44.1/48/96 kHz. M3 exit requires true peak ≤ contract
+   flat tops) at 44.1/48/96 kHz. M4 exit requires true peak ≤ contract
    limiter ceiling for every case and records the guard constant used;
    if the provisional guard is insufficient, it is raised before exit and
    the value is updated in this TS/decision log. The final sample clamp
    is always part of the guarantee for sample peaks.
 4. Guard margins make steady limited/clipped peaks sit up to the guard
    dB below the contract ceiling; the contract *never* allows exceeding
-   it. Guard values are the minimum that pass the M2/M3 ceilings tests.
+   it. Guard values are the minimum that pass the M3/M4 ceilings tests.
 
 ### 3.6 Limiter (FR-18, FR-19, FR-26)
 
@@ -652,7 +652,7 @@ g_eff_ch   = 10^(GR_eff_ch / 20)
   sample ceiling.
 - In True Peak mode the same algorithm runs at 4× with `C_work` guard;
   after decimation the final base-rate clamp enforces sample ceiling and
-  the M3 tests enforce dBTP ceiling per §3.5.
+  the M4 tests enforce dBTP ceiling per §3.5.
 
 ### 3.7 Stage transitions, bypass and latency changes (FR-1, FR-4, FR-10, FR-20)
 
@@ -788,8 +788,8 @@ four amber rings, downward clip/GR meters, red over-0 fault lamp.
 
 ### 6.1 Geometry (logical 100 % = 780 × 340)
 
-Owner accepted this initial size for M4 demo; exact geometry is the TS
-baseline subject to owner eyeball iteration at M4 (the grammar's
+Owner accepted this initial size for M5 demo; exact geometry is the TS
+baseline subject to owner eyeball iteration at M5 (the grammar's
 iteration discipline). Panel logical coordinates:
 
 - Margins: 12 px left/right, 12 px top.
@@ -919,11 +919,11 @@ display on next poll/write.
   tolerance; no NaN/Inf for all finite test inputs; output deterministic
   across chunking and sample rates.
 
-**Clipper (M2/M3):** below `T` bit-exact identity; ceiling never exceeded
+**Clipper (M3/M4):** below `T` bit-exact identity; ceiling never exceeded
 (dense inputs incl ±24 dBFS); odd symmetry; monotonic; C1 value/slope
 matches at `T` and upper knee edge; flat at `C` above edge; exact
 constants; no NaN/Inf; float/double tolerance; per-channel independence;
-after 4× downsample (M3) adversarial flat-topped signals never exceed
+after 4× downsample (M4) adversarial flat-topped signals never exceed
 contract ceiling after clamp; record guard value, clamp activation count,
 alias/ringing floor. Stage OFF bit-exact identity test.
 
@@ -933,7 +933,7 @@ alias/ringing floor. Stage OFF bit-exact identity test.
 pass-through; smoothing has no step (monotone bounded per-sample change);
 automation at rapid rate no clicks/NaN; chunk invariance.
 
-**Limiter (M1 Peak; M3 True Peak):**
+**Limiter (M1 Peak; M4 True Peak):**
 
 - Ceiling: dense impulses, DC, sines, square, noise, ramps at ceilings
   0, −0.5, −1, −3 dBFS; Peak output sample `|y| <= C` mathematically
@@ -956,7 +956,7 @@ automation at rapid rate no clicks/NaN; chunk invariance.
 - Peak/True Peak paths: True Peak inter-sample test signals (phase-
   shifted fs/4 and 997 Hz sines, clipped bright signals, flat tops) at
   44.1/48/96 kHz: output true peak ≤ contract ceiling by independent
-  reference estimator (M3 exit gate); sample clamp exact; oversampler
+  reference estimator (M4 exit gate); sample clamp exact; oversampler
   DC gain 1.0, stopband/image rejection, linear-phase symmetry,
   round-trip latency exactly 64 base samples.
 - Topology/transitions: host bypass bit-exact; WS/Clip OFF bit-exact
@@ -968,7 +968,7 @@ automation at rapid rate no clicks/NaN; chunk invariance.
   (incl. zoom), defaults FR-11, unknown version ignored; smoothers snap
   on prepare/load; offline == realtime chunks.
 
-**Meters (M2/M4):** duty window 300 ms exact fraction/count; clears to
+**Meters (M2/M3/M5):** duty window 300 ms exact fraction/count; clears to
 zero; depth formula/clamp/smoothing zero when untouched; GR worst-channel
 and scaling 0…−10/numeric beyond; output peak bar scale and 300 ms
 release; hold reset click and mode-switch reset; over-0 lamp strictly
@@ -976,7 +976,7 @@ release; hold reset click and mode-switch reset; over-0 lamp strictly
 hold; atomics no locks; disabled stages read zero; no meter changes
 audio (bit-exact audio with/without meter reads).
 
-**Host/manual matrix (M4):** Reaper macOS/Linux and Ardour macOS/Linux
+**Host/manual matrix (M5):** Reaper macOS/Linux and Ardour macOS/Linux
 on preset artifacts; AU best-effort smoke; offline vs realtime playback
 comparison (FR-2); persistence across instance/session restart (FR-3);
 host bypass (FR-10); control/meter behavior at all zoom steps; mono bus
@@ -988,22 +988,33 @@ logged with quoted checkpoint summaries.
 Each milestone runs in its own fresh session on a branch `tryhard-mN`
 from the then-current merged `main`, with an `mN-plan.md` (goal, exit
 criteria, branch/base, commit breakdown, checkpoints) approved before
-coding. Tags are owner-only; milestone exits prepare version truth and
-release notes. Milestones map to minor versions except the full-contract
-major:
+coding.
 
-| Milestone | Goal / scope | Exit criteria (FR) | Version at exit (owner tag) |
+**Untagged development:** no tag, no version release and no
+`CHANGELOG.md` until the release milestone (M5, the first build usable by
+an end user). `project(VERSION)` stays at its development marker
+(`0.1.0`) and is not bumped per milestone; `plugins/tryhard/doc/ai/release-table.md`
+lists the milestones with tags deferred until the owner cuts the first
+one at M5.
+
+**Multiarch timing:** the Linux arm64 lane ran green at M0. The first
+x64 lane (`--x64`) and any Asahi/Tier-2 artifact staging happen at M1,
+once the Peak limiter (the first DSP stage) exists; from M1 on the
+multiarch run is a milestone-exit checkpoint.
+
+| Milestone | Goal / scope | Exit criteria (FR) | Release state |
 |---|---|---|---|
-| **M0 — scaffold, identity, plumbing** | Plugin directory/CMake, identity metadata, buses (mono/stereo), parameter table/APVTS, state v1, host bypass, test scaffold, SPDX headers, AGPLv3 notices, lane wiring (`tryhard_dev`, `check-all --plugin tryhard`), CHANGELOG/initial docs. | Builds VST3/CLAP/AU in macOS preset; plugin loads with identity; `tryhard.*` test lane green; state round-trip all ten params/defaults; host bypass bit-exact; params persistence (FR-3, FR-5, FR-6, FR-7, FR-8, FR-10, FR-11, FR-21 metadata, FR-22 buses). | `tryhard-v0.1.0` |
-| **M1 — core chain, Peak limiter** | Global Gain, Side Trim (mono inert logic), Peak limiter (ceiling/release/link, lookahead, final clamp), 20 ms smoothing, latency reporting Peak, GR/output meter detector internals; red/green tests. | FR-12, FR-13, FR-14 DSP/processor behavior, FR-18 Peak limiter behavior, FR-19 link (min+dB), FR-4 Peak latency, FR-21 DSP automation smoothing, FR-1/FR-2 tests; limiter ceiling/release/link/latency/state tests green. True Peak mode selection may persist but processes as Peak until M3. | `tryhard-v0.2.0` |
-| **M2 — Waveshaper + Clipper** | Waveshaper curve + numerical stability TDD; Clipper sine knee + ceiling proof; base-rate Peak integration of both stages (no oversampling yet); clip duty/depth detector internals; `plugins/tryhard/doc/human/waveshaper.md` human doc delivered; tests. | FR-15, FR-16 with full stability matrix, FR-17 static ceiling/knee, FR-20 stage bypass bit-exact, FR-25 detector math; owner reviews assertions before implementation; human waveshaper doc current; curve tests green under sanitizers. | `tryhard-v0.3.0` |
-| **M3 — True Peak + oversampling** | Shared 4× polyphase FIR resampler; Peak nonlinear path becomes 4× through WS/Clip then downsampled; True Peak mode runs whole WS/Clip/Limiter path at 4×; guards + final base-rate clamp; topology transitions/latency updates; true-peak meter source; M2 ceiling tests re-run after decimation; adversarial ceiling/aliasing measurements recorded and guard values finalized. | FR-4 latency matrix; FR-17/18/20 ceilings after decimation; FR-18 True Peak mode with dBTP ceiling gate; FR-1 click-free topology transitions; FR-25/26/27 meter sources available; oversampler tests green. | `tryhard-v0.4.0` |
-| **M4 — panel, meters, host matrix, full contract** | 780×340 panel + all controls/meters/over-0 lamp/violet grammar; zoom child transform; 30 Hz readout loop; manual host matrix (Reaper/Ardour macOS+Linux; AU best-effort); user docs (usage/install/build/code-tour), CHANGELOG, release table; owner eyeball iterations (size/visual). | Full FR contract: FR-1…FR-31 checked; FR-23..FR-31 UI/zoom/meters/lamp; FR-4 host latency matrix; FR-5/6 formats/platforms; FR-3 persistence; manual host matrix + offline/realtime evidence; `check-all.sh --plugin tryhard` green; release-table prepared for owner cut. | `tryhard-v1.0.0` |
+| **M0 — scaffold, identity, plumbing** | Plugin directory/CMake, identity metadata, buses (mono/stereo), parameter table/APVTS, state v1, host bypass, test scaffold, SPDX headers, AGPLv3 notices, lane wiring (`tryhard_dev`, `check-all --plugin tryhard`), initial docs. | Builds VST3/CLAP/AU in macOS preset; plugin loads with identity; `tryhard.*` test lane green; state round-trip all ten params/defaults; host bypass bit-exact; params persistence (FR-3, FR-5, FR-6, FR-7, FR-8, FR-10, FR-11, FR-21 metadata, FR-22 buses). | untagged |
+| **M1 — core chain, Peak limiter** | Global Gain, Side Trim (mono inert logic), Peak limiter (ceiling/release/link, lookahead, final clamp), 20 ms smoothing, latency reporting Peak, GR/output meter detector internals; red/green tests. | FR-12, FR-13, FR-14 DSP/processor behavior, FR-18 Peak limiter behavior, FR-19 link (min+dB), FR-4 Peak latency, FR-21 DSP automation smoothing, FR-1/FR-2 tests; limiter ceiling/release/link/latency/state tests green; first multiarch checkpoint (Linux arm64 + x64 lanes green). True Peak mode selection may persist but processes as Peak until M4. | untagged |
+| **M2 — Waveshaper** | Waveshaper curve + numerical stability TDD; base-rate Peak integration of the stage (no oversampling yet); `plugins/tryhard/doc/human/waveshaper.md` human doc delivered; tests. | FR-15, FR-16 with full stability matrix, FR-20 stage bypass bit-exact; owner reviews assertions before implementation; human waveshaper doc current; curve tests green under sanitizers; multiarch checkpoint. | untagged |
+| **M3 — Clipper** | Clipper sine-knee curve + ceiling proof; base-rate Peak integration (no oversampling yet); clip duty/depth detector internals; tests. | FR-17 static ceiling/knee, FR-20 stage bypass bit-exact, FR-25 clip detector math; owner reviews assertions before implementation; ceiling tests green under sanitizers; multiarch checkpoint. | untagged |
+| **M4 — True Peak + oversampling** | Shared 4× polyphase FIR resampler; Peak nonlinear path becomes 4× through WS/Clip then downsampled before the base-rate limiter; True Peak mode runs one 4× path through WS/Clip/Limiter, downsampled after the limiter; guards + final base-rate clamp; topology transitions/latency updates; true-peak meter source; Waveshaper and Clipper base-rate ceiling tests re-run after decimation; adversarial ceiling/aliasing measurements recorded and guard values finalized. | FR-4 latency matrix; FR-17/18/20 ceilings after decimation; FR-18 True Peak mode with dBTP ceiling gate; FR-1 click-free topology transitions; FR-25/26/27 meter sources available; oversampler tests green; multiarch checkpoint. | untagged |
+| **M5 — panel, meters, host matrix, full contract** | 780×340 panel + all controls/meters/over-0 lamp/violet grammar; zoom child transform; 30 Hz readout loop; manual host matrix (Reaper/Ardour macOS+Linux; AU best-effort); user docs (usage/install/build/code-tour); owner eyeball iterations (size/visual). | Full FR contract: FR-1…FR-31 checked; FR-23..FR-31 UI/zoom/meters/lamp; FR-4 host latency matrix; FR-5/6 formats/platforms; FR-3 persistence; manual host matrix + offline/realtime evidence; `check-all.sh --plugin tryhard` green; multiarch checkpoint. | **first release** — owner cuts the first tag and CHANGELOG section (usable by end user) |
 
-- M2's base-rate integration is an intermediate milestone state; M3 is
-  the milestone that installs the single-4× architecture of §3.5 and
-  re-verifies the Clipper ceiling after decimation. No milestone claims
-  a full FR contract before M4.
+- M2's and M3's base-rate integrations are intermediate milestone
+  states; M4 is the milestone that installs the single-4× architecture
+  of §3.5 and re-verifies both the Waveshaper and the Clipper after
+  decimation. No milestone claims a full FR contract before M5.
 - Milestone plans record commit breakdowns (atomic; source commits keep
   the per-commit eyeball gate; docs-only commits may land directly per
   AGENTS.md rule 4).
@@ -1012,16 +1023,16 @@ major:
 
 | Risk | Handling |
 |---|---|
-| FIR decimation ringing exceeds Clipper/Limiter ceilings | Guard margins inside 4× paths + always-on final base-rate clamp at the stricter active ceiling (§3.4/§3.5); adversarial ceilings tests are M2/M3 exit gates; guard constants tuned by recorded measurement; no "bleeding" above configured ceiling. |
+| FIR decimation ringing exceeds Clipper/Limiter ceilings | Guard margins inside 4× paths + always-on final base-rate clamp at the stricter active ceiling (§3.4/§3.5); adversarial ceilings tests are M3/M4 exit gates; guard constants tuned by recorded measurement; no "bleeding" above configured ceiling. |
 | Guard makes steady peaks sit slightly below contract ceiling | Clipper guard provisional 0.05 dB (working ceiling ≥ −0.15 dBFS, owner cap); no Waveshaper guard; True Peak limiter guard provisional 0.10 dB; tuned to minimum passing measurements; documented in TS/decision log; final base-rate clamp remains strict. |
-| True-peak ceiling after final decimation (inter-sample) | 4× module guard + final base-rate clamp; M3 independent true-peak reference tests on phase-rotated/inter-sample workloads must pass before exit; guard raised if needed. |
+| True-peak ceiling after final decimation (inter-sample) | 4× module guard + final base-rate clamp; M4 independent true-peak reference tests on phase-rotated/inter-sample workloads must pass before exit; guard raised if needed. |
 | Latency changes when toggling Peak nonlinear stages or Limiter Mode | Deterministic formula plus fade-to-zero topology swap and message-thread `setLatencySamples` publish; tests verify exact sample delay and host update; Fade masks audio discontinuity. |
-| 4× double-precision CPU on Asahi/Linux arm64 | Polyphase FIR keeps cost ~260 mult per pass per channel; measure M3 CPU; no arch intrinsics; plain portable loops first; optimize only with measured need. |
+| 4× double-precision CPU on Asahi/Linux arm64 | Polyphase FIR keeps cost ~260 mult per pass per channel; measure M4 CPU; no arch intrinsics; plain portable loops first; optimize only with measured need. |
 | Waveshaper numerical cliff near Steepness 0 | `s == 0` branch, `s < 1e-6` guard, `expm1` stable forms; dense numerical TDD gate before implementation; float/double comparison tests. |
 | Hidden ceiling overshoot in smoothing/rounding | `g_safe = min(g_raw, r[k])`; final hard clamp always active; tests assert exact ceiling in dense adversarial suites. |
 | Mono/stereo layout mis-detection or stale Side Trim UI | Atomic mono flag updated per block/prepare; DSP pass-through on mono; UI polls 30 Hz; tests for mono bus and layout switch. |
 | Meter thread-safety/click latency | Lock-free atomics only, audio writes/UI reads; reset flags consumed audio-side; no allocation or locks in audio path; sanitizer tests. |
-| Panel size/styles differ from owner expectation | 780×340 logical baseline fixed; M4 owner eyeball iterations per visual-grammar process; clamps keep text in columns at every zoom. |
+| Panel size/styles differ from owner expectation | 780×340 logical baseline fixed; M5 owner eyeball iterations per visual-grammar process; clamps keep text in columns at every zoom. |
 | Third-party provenance/attribution confusion | Reuse permitted for AGPLv3-compatible sources (LSP LGPL-3.0-or-later, Airwindows MIT verified); §2.3 rule + §2.4 provenance table; every import carries provenance row, headers and licence text. |
 
 ## 10. Decision log and FR §11 resolution
@@ -1067,7 +1078,7 @@ this document, not product rulings; the owner may veto at review.
 
 None at TS freeze. All non-product technical choices are fixed above;
 implementation measurement constants (guard dB, filter/alias evidence)
-are verification gates in M2/M3 with the initial values stated in §3.4
+are verification gates in M3/M4 with the initial values stated in §3.4
 and §3.5, and guard values only move in the safe direction (more margin)
 unless the owner rules otherwise. Owner freeze of this TS closes stage 2;
 stage 3 implementation starts only on explicit owner "go".

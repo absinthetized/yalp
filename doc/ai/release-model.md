@@ -61,8 +61,10 @@ Tags are **per plugin**: one repository, one release stream per plugin.
 ## CHANGELOG
 
 `plugins/<plugin>/CHANGELOG.md` exists from that plugin's first tag
-commit; one section per tag. The agent writes the entry in the **same PR
-that changes the behaviour**, under the version section the PR decides
+commit (absent before it is normal; the version gate fails a tagged
+HEAD that has no changelog); one section per tag. The agent writes the
+entry in the **same PR that changes the behaviour**, under the version
+section the PR decides
 (a version bump, when the PR carries one, is part of that same review);
 the owner retunes it (strikes/retunes) and freezes the section at the
 tag commit — fact-only entries; rationale stays in the ledgers. Release

@@ -1,11 +1,17 @@
 # YALP: yet another (bunch of) Linux plugins
 
-YALP is a plugin kit and monorepo; **MakeGain** is its first plugin.
+YALP is a plugin kit and monorepo.
 
 **MakeGain** is a DAW plugin (VST3 + CLAP + AU, JUCE/C++) that keeps your
 processing chain's loudness steady: it listens for the gain differences a
 plugin chain introduces and compensates them automatically, so A/B
 comparisons and level matching stay honest.
+
+**TryHard** is a second DAW plugin (VST3 + CLAP + AU, JUCE/C++): a
+final-loudness channel strip. The current build is its plugin shell —
+host identity, the ten-parameter layout and session state, mono/stereo
+main buses and a minimal build-stamp editor; the signal-processing
+stages and control panel are not in this build.
 
 *License: **AGPLv3*** — see [`LICENSE`](LICENSE).
 Platforms: macOS arm64, Linux aarch64 (Fedora Asahi), Linux x86_64
@@ -28,6 +34,10 @@ Platforms: macOS arm64, Linux aarch64 (Fedora Asahi), Linux x86_64
 | 4 | **contribute** — assumptions, architecture, the working rhythm | [`CONTRIBUTING.md`](CONTRIBUTING.md) |
 | 5 | **read the internals** — a framework-first tour of the code (new to JUCE?) | [`plugins/makegain/doc/human/code-tour.md`](plugins/makegain/doc/human/code-tour.md) |
 | — | know what it must do — the behavioral contract | [`plugins/makegain/doc/human/MakeGain_FR.md`](plugins/makegain/doc/human/MakeGain_FR.md) |
+
+**TryHard** docs (plugin shell): [behavioural contract](plugins/tryhard/doc/human/TryHard_FR.md),
+[code tour](plugins/tryhard/doc/human/code-tour.md),
+[technical spec](plugins/tryhard/doc/ai/TryHard_TS-v0.1.md).
 
 Agent/owner process material (plans, decision registers, the visual
 grammar, release rules): [`doc/ai/`](doc/ai/) — append-only ledgers by

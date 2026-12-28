@@ -102,11 +102,14 @@ clap_juce_extensions_plugin(TARGET TryHard
 kit_apply_warnings(TryHard)
 
 # --- JUCE-free test target (Catch2, sanitizer lane) -------------------------
-# TryHard's DSP stays plugin-local and JUCE-free (TS §1); M0 only carries a
-# framework placeholder. Later milestones add src/dsp/*.cpp here so the
+# TryHard's DSP stays plugin-local and JUCE-free (TS §1). M0 carried the
+# framework placeholder; M1 adds the DSP tests and src/dsp/*.cpp here so the
 # sanitizer presets instrument the DSP sources.
 add_executable(tryhard_tests
-  tests/dsp/framework_sanity.cpp)
+  tests/dsp/framework_sanity.cpp
+  tests/dsp/smoother_test.cpp
+  tests/dsp/gain_stage_test.cpp
+  src/dsp/gain_stage.cpp)
 
 target_include_directories(tryhard_tests PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/src/dsp)
@@ -127,7 +130,11 @@ if(KIT_SANITIZERS)
 endif()
 
 # Namespaced so `ctest -R '^tryhard\.'` selects this plugin's suite.
-add_test(NAME tryhard.framework COMMAND tryhard_tests)
+# Each entry runs one Catch2 tag so a failing new DSP suite does not take
+# the framework placeholder down with it.
+add_test(NAME tryhard.framework COMMAND tryhard_tests "[framework]")
+add_test(NAME tryhard.smoother  COMMAND tryhard_tests "[smoother]")
+add_test(NAME tryhard.gain      COMMAND tryhard_tests "[gain]")
 
 # --- JUCE-linked plumbing tests (state/parameters/buses/bypass) --------------
 # Plugin targets are not built under sanitizers (TS §7); this target links

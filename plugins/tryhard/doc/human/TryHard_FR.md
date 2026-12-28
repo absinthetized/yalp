@@ -25,11 +25,13 @@ last decibels without EQ, colour or repair. Its signal flow is fixed:
 **Global Gain** sets how hard the chain is driven. **Side Trim** balances
 mid against side for width and width movement. **Waveshaper** bends peaks
 along one smooth saturating curve to raise density.
-**Clipper** shaves the largest spikes with a tiny soft knee at −0.1 dBFS.
-**Limiter** catches what remains and holds the output ceiling. Every stage
-except the Limiter may be switched off; the host's bypass turns the whole
-plugin off. There is no output compensation: the user sets drive, the
-ceiling is the natural limit.
+**Clipper** shaves the largest spikes with a tiny soft knee at a fixed
+ceiling above 0 dBFS.
+**Limiter** catches what remains and holds the output ceiling. The
+Clipper may be switched off; the Waveshaper has no separate switch —
+Steepness at 0 % is its identity setting. The host's bypass turns the
+whole plugin off. There is no output compensation: the user sets drive,
+the ceiling is the natural limit.
 
 The name is an ironic joke about maxxing culture; the tool itself stays
 subtle.
@@ -93,9 +95,10 @@ enabled) bends peaks, the Clipper (when enabled) clips the tallest spikes
 at its fixed ceiling, and the Limiter catches what remains at its ceiling.
 Side Trim adjusts width without touching the mono sum. Section-level moves
 are available through host automation of Global Gain, Side Trim and
-Waveshaper Steepness. For printing, the limiter mode, ceiling and release
-are set per session (Peak or True Peak; ceiling 0 to −3 dBFS; release
-10 ms to 1000 ms). Host bypass is the full A/B bypass.
+Waveshaper Steepness. For printing, the limiter mode, ceiling, release
+and character are set per session (Peak or True Peak; ceiling 0 to
+−3 dBFS; release 10 ms to 1000 ms; character Aggressive, Quick, Smooth
+or Calm). Host bypass is the full A/B bypass.
 
 ---
 
@@ -105,20 +108,23 @@ are set per session (Peak or True Peak; ceiling 0 to −3 dBFS; release
 
 - **FR-9 Fixed chain** — the signal flow is fixed:
   **Global Gain → Side Trim (M/S) → Waveshaper → Clipper → Limiter**.
-  No stage can be reordered and no other processing stage exists. A stage
-  that is switched off is absent from the path.
-- **FR-10 Bypass model** — Waveshaper and Clipper are optional toggles
-  (default OFF). Global Gain and Side Trim are always in the path (0 dB
-  is their neutral value). The Limiter is always in the path and cannot
-  be bypassed from inside the plugin. Host bypass is the only full bypass
-  and must pass audio bit-exact with no processing, including the
-  Limiter. No internal global bypass control exists.
-- **FR-11 Default state** — Global Gain 0 dB; Side Trim 0 dB; Waveshaper
-  OFF, Steepness 0%; Clipper OFF; Limiter Mode Peak; Limiter Ceiling
-  0 dBFS; Limiter Link 100%; Limiter Release 100 ms; panel zoom 100%.
-- **FR-20 Stage identity** — a switched-off Waveshaper or Clipper produces
-  output bit-exact with its input (no gain, curve, filtering, latency or
-  other processing).
+  No stage can be reordered and no other processing stage exists. The
+  Clipper can be switched off (it is then absent from the path); the
+  Waveshaper is always in the path and is exact identity at Steepness
+  0 %.
+- **FR-10 Bypass model** — Clipper is an optional toggle (default OFF).
+  Global Gain, Side Trim and Waveshaper are always in the path; 0 dB and
+  0 % Steepness are their neutral identities. The Limiter is always in
+  the path and cannot be bypassed from inside the plugin. Host bypass is
+  the only full bypass and must pass audio bit-exact with no processing,
+  including the Limiter. No internal global bypass control exists.
+- **FR-11 Default state** — Global Gain 0 dB; Side Trim 0 dB; Steepness
+  0 %; Clipper OFF; Limiter Mode Peak; Limiter Ceiling 0 dBFS; Limiter
+  Link 100%; Limiter Release 100 ms; Limiter Character Smooth; panel zoom
+  100%.
+- **FR-20 Stage identity** — a switched-off Clipper and the Waveshaper at
+  Steepness 0 % each produce output bit-exact with its input (no gain,
+  curve, filtering, latency or other processing).
 
 Parameter summary:
 
@@ -126,13 +132,13 @@ Parameter summary:
 |---|---|---|---|---|
 | Global Gain | −24 … +24 dB | 0 dB | yes | Input gain before every stage (FR-12) |
 | Side Trim | −3 … +3 dB | 0 dB | yes | Side only, 0 dB neutral (FR-13) |
-| Waveshaper enable | OFF / ON | OFF | no | Checkbox; off overrides Steepness automation (FR-15) |
-| Waveshaper Steepness | 0 … 100 % | 0 % | yes | 0 % = identity (FR-15, FR-16) |
-| Clipper enable | OFF / ON | OFF | no | Checkbox; fixed ceiling −0.1 dBFS (FR-17) |
+| Waveshaper Steepness | 0 … 100 % | 0 % | yes | 0 % = exact identity, the stage's off state (FR-15, FR-16) |
+| Clipper enable | OFF / ON | OFF | no | Checkbox; fixed ceiling above 0 dBFS (FR-17) |
 | Limiter Mode | Peak / True Peak | Peak | no | Two-state modality (FR-18) |
 | Limiter Ceiling | 0 … −3 dBFS | 0 dBFS | no | Limiter threshold and output ceiling (FR-18) |
 | Limiter Link | 0 … 100 % | 100 % | yes | Limiter channel link (FR-19) |
 | Limiter Release | 10 … 1000 ms (log) | 100 ms | no | Limiter gain-release time (FR-18) |
+| Limiter Character | Aggressive / Quick / Smooth / Calm | Smooth | no | Limiter release geometry (FR-18) |
 | Panel zoom | 75 / 100 / 125 / 150 / 200 % | 100 % | no | UI-only (FR-29) |
 
 ### 10.2 Stages
@@ -155,18 +161,14 @@ Parameter summary:
   including stereo material with no side component (for example identical
   L and R); managing that is the user's responsibility, and no automatic
   no-side detector exists.
-- **FR-15 Waveshaper stage** — optional (checkbox, default OFF), with a
-  single **Steepness** rotary, range **0–100 %**, default **0 %**.
-  Processing is memoryless per-sample (no envelope, no pumping), applies
-  the same curve to each channel independently, and has no other
-  parameters. At 0 % the curve is exact identity; at OFF the stage is
-  bit-exact identity (FR-20). While OFF, the Steepness parameter may
-  still follow host automation silently (incoming control updates the
-  stored value) but the stage remains bit-exact identity; enabling it
-  resumes with the current Steepness value, and the value is not reset
-  by toggling. To automate the shaping away within a song, automate
-  Steepness down to 0 % (exact identity) rather than expecting the enable
-  checkbox to switch automatically.
+- **FR-15 Waveshaper stage** — always in the path, with a single
+  **Steepness** rotary, range **0–100 %**, default **0 %**. Processing is
+  memoryless per-sample (no envelope, no pumping), applies the same curve
+  to each channel independently, and has no other parameters. At 0 % the
+  curve is exact identity (bit-exact, FR-20); there is no separate enable
+  switch — Steepness 0 % is the stage's off state. Steepness follows host
+  automation per FR-21, so automating it down to 0 % removes the shaping
+  smoothly and exactly.
 - **FR-16 Waveshaper curve** — one family of continuous, monotone,
   odd-symmetric, memoryless saturating curves parameterised only by
   Steepness. Audible goal: raise density/loudness by smoothly rounding
@@ -184,19 +186,22 @@ Parameter summary:
   item; harmonic generation is a consequence of the shaping, not a colour
   feature, and there are no tone, curve or bias controls.
 - **FR-17 Clipper** — optional (checkbox, default OFF), with no user
-  control beyond on/off. It is a soft clipper at a fixed ceiling of
-  **−0.1 dBFS** with a tiny fixed knee: below the knee region the signal
+  control beyond on/off. It is a soft clipper at a fixed ceiling **above
+  0 dBFS** with a tiny fixed knee: below the knee region the signal
   passes unchanged; inside the knee one continuous monotone smooth blend
   joins the linear region to the ceiling; at and above the ceiling the
-  output is flat at −0.1 dBFS and never exceeds it. The curve is
-  symmetric about zero (no even-order/DC bias). The knee is small enough
-  that the stage behaves as a clipper, not as a saturator or limiter (it
-  does not bend signal well below the ceiling), and its width is not a
-  user parameter. Processing is memoryless per-sample, per channel. The
-  ceiling guarantee holds at the plugin output after any oversampling
-  decimation.
-- **FR-18 Limiter mode, ceiling and release** — always in the path.
-  **Mode** is a two-state modality: **Peak** (default, sample-peak
+  output is flat at the ceiling and never exceeds it. The ceiling is
+  fixed and does not track Limiter Ceiling, so the Limiter remains the
+  final output ceiling below the Clipper. The curve is symmetric about
+  zero (no even-order/DC bias). The knee is small enough that the stage
+  behaves as a clipper, not as a saturator or limiter (it does not bend
+  signal well below the ceiling), and its width is not a user parameter.
+  Processing is memoryless per-sample, per channel. The ceiling guarantee
+  holds at the plugin output after any oversampling decimation. The exact
+  ceiling level, knee constants and oversampling guard margin are
+  technical specification items.
+- **FR-18 Limiter mode, ceiling, release and character** — always in the
+  path. **Mode** is a two-state modality: **Peak** (default, sample-peak
   limiting) or **True Peak** (inter-sample-aware limiting). **Ceiling**
   is continuous over **0 … −3 dBFS**, default **0 dBFS**, and is also the
   limiter threshold: signals at or below the ceiling pass unchanged,
@@ -204,10 +209,16 @@ Parameter summary:
   true peaks (True Peak mode) at or below the ceiling. **Release** is
   continuous over **10 … 1000 ms** (logarithmic), default **100 ms**, and
   sets how fast gain reduction recovers after peaks fall below the
-  ceiling. Attack/lookahead, detector and oversampling details are
-  technical specification items. No other limiter character controls
-  exist; mode, ceiling and release are not automatable. The ceiling
-  guarantee holds at the plugin output after any oversampling decimation.
+  ceiling; it is the 63.2 % gain-reduction recovery time in every
+  character. **Character** is a four-position release-geometry selector:
+  **Aggressive**, **Quick**, **Smooth** (default) and **Calm**; it
+  changes only the shape of the release recovery, from fast initial
+  return (Aggressive) to slowest onset and fastest settle after Release
+  (Calm). Attack/lookahead, detector, release curve and oversampling
+  details are technical specification items. Mode, ceiling, release and
+  character are not automatable; no other limiter controls exist. The
+  ceiling guarantee holds at the plugin output after any oversampling
+  decimation.
 - **FR-19 Limiter channel link** — continuous **0–100 %**, default
   **100 %**. At 100 % gain reduction is fully shared between channels
   (stereo-linked, image stays put); at 0 % the channels limit
@@ -221,10 +232,10 @@ Parameter summary:
 
 - **FR-21 Automatable controls** — **Global Gain**, **Side Trim**,
   **Waveshaper Steepness** and **Limiter Link** are automatable. Every
-  other parameter is UI-only and non-automatable: Waveshaper enable,
-  Clipper enable, Limiter Mode, Limiter Ceiling, Limiter Release, panel
-  zoom. Each automatable control carries the amber ring (one ring per
-  automatable control; four rings in the panel).
+  other parameter is UI-only and non-automatable: Clipper enable,
+  Limiter Mode, Limiter Ceiling, Limiter Release, Limiter Character,
+  panel zoom. Each automatable control carries the amber ring
+  (one ring per automatable control; four rings in the panel).
 
 ### 10.4 Channel layouts
 
@@ -245,8 +256,8 @@ Linux). Format and platform standing is FR-5/FR-6.
 - **FR-23 Panel layout** — a horizontal strip in signal order with five
   stage columns drawn left to right: **Global Gain | Side | Waveshaper |
   Clipper | Limiter**. There is no hero-central element: each stage shows
-  its own controls and meter/readout, all stages stay visible even when
-  switched off, and text is clamped inside its own column. The output
+  its own controls and meter/readout, all stages stay visible regardless
+  of state, and text is clamped inside its own column. The output
   peak meter sits at the strip end; the zoom selector sits in the
   status-bar corner.
 - **FR-24 Control skins and visual grammar** — follows the shared visual
@@ -254,8 +265,10 @@ Linux). Format and platform standing is FR-5/FR-6.
   multiple automation rings above. Continuous values are rotaries with a
   name + unit caption below; on/off booleans are checkboxes with caption
   below that dims when off; the limiter mode is a two-position sliding
-  pill whose caption never dims (modality has no off state). Amber rings
-  mark only the four automatable controls. TryHard's signature accent is
+  pill whose caption never dims (modality has no off state); limiter
+  Character is a four-position stepped rotary selector captioned
+  `Character` with no amber ring. Amber rings mark only the four
+  automatable controls. TryHard's signature accent is
   violet (`#9b7ede`) on the shared dark base: it is used only for
   non-semantic panel identity chrome (title, stage headers, hover/focus
   styling) and never carries state meaning. Green means running/on and
@@ -269,7 +282,7 @@ Linux). Format and platform standing is FR-5/FR-6.
   downward from the top, 0–100 %, showing the fraction of samples clipped
   over a rolling window (~300 ms); (b) a continuous real-time
   **clip-depth / peak-reduction** numeric readout in dB, showing how far
-  incoming peaks are reduced to reach the −0.1 dBFS ceiling, smoothed
+  incoming peaks are reduced to reach the Clipper ceiling, smoothed
   over a rolling window (~300 ms, possibly slower for readability). Both
   fall to zero when the Clipper is untouched. No max-hold latch and no
   reset control.
@@ -298,9 +311,10 @@ Linux). Format and platform standing is FR-5/FR-6.
   the stages before it. It monitors sample peaks immediately after Global
   Gain and Side Trim, on the decoded L/R channels (mono: the single
   channel), and lights on any sample with `|x| > 0 dBFS` (exactly 0 dBFS
-  does not trip it). It is armed only while the Waveshaper is enabled;
-  with the Waveshaper OFF it is greyed/off. The lamp is red (the grammar's
-  fault colour), captioned `Over 0 dB` with the action hint
+  does not trip it). It is armed only while the Waveshaper is active
+  (Steepness above 0 %); at Steepness 0 % it is greyed/off. The lamp is
+  red (the grammar's fault colour), captioned `Over 0 dB` with the
+  action hint
   `Lower Gain/Side`, making clear the fix is upstream gain staging —
   Global Gain and/or Side Trim — not a control inside the Waveshaper. It
   stays lit for ~500 ms after the last over (auto-release, no click reset,
@@ -340,11 +354,12 @@ one and records its decision in its decision log.
   proof of monotonicity, continuity in signal and in Steepness, the
   silence / +0 dBFS endpoints, and absence of hard corners or cliffs;
   per-sample CPU cost.
-- **Clipper kernel** — the exact sine-knee shape and tiny fixed width
-  (FR-17), verifying the LSP Clipper sine-knee source and Airwindows
-  clipping kernels for fit; proof that the ceiling never exceeds
-  −0.1 dBFS, signals below the knee are untouched, and the knee does not
-  bend signal well below the ceiling; attribution if reused.
+- **Clipper kernel** — the exact sine-knee shape, fixed ceiling level
+  above 0 dBFS and tiny fixed width (FR-17), verifying the LSP Clipper
+  sine-knee source and Airwindows clipping kernels for fit; proof that
+  the ceiling never exceeds the clipper ceiling, signals below the knee
+  are untouched, and the knee does not bend signal well below the
+  ceiling; attribution if reused.
 - **LSP Clipper link** — inspect LSP Clipper's link control (it appears
   to affect clipping): what it links, its semantics and whether it is
   reusable with attribution; confirm the limiter channel-link

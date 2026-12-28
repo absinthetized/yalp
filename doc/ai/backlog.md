@@ -115,6 +115,21 @@
    M4's CI work touches the same script, so the fix can ride there or
    land as its own small PR after M3c.
 
+4. **TryHard Clipper ceiling bug — new above-zero ceiling in the next MR**
+   (owner, 2026-12-28): the old fixed −0.1 dBFS Clipper ceiling sat below
+   the default 0 dBFS Limiter Ceiling, so with Clipper ON the Limiter
+   stayed idle (it saw nothing above 0 dBFS) and the Clipper alone became
+   the output ceiling; lowering Limiter Ceiling below −0.1 dBFS clipped
+   first and limited after. The next MR (Clipper milestone / M3) selects
+   the new **fixed above-0 dBFS** ceiling (not tracking Limiter Ceiling),
+   knee constants, ringing-guard margin and Peak-path clamp handling with
+   recorded measurements. Waveshaper and Clipper stay as two stages
+   (clipper-only and shaper-only states retained); Waveshaper enable
+   checkbox removed (Steepness 0 % identity). Refs:
+   `plugins/tryhard/doc/human/TryHard_FR.md` FR-17/FR-31;
+   `plugins/tryhard/doc/ai/TryHard_TS-v0.1.md` §3.4, §3.5, §10.3;
+   `doc/ai/decisions.md` rows dated 2026-12-28.
+
 ## Open loose ends (not new work)
 
 - Tier-2 Asahi session: ~~`gcc --version` skew-guard close-out~~ —

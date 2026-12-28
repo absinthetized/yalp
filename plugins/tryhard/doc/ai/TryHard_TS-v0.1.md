@@ -4,7 +4,11 @@
 > milestone roadmap. Humans: start at the docs map.
 >
 > Version: v0.1 — 2026-12-27; amended 2026-12-28 (Clipper milestone,
-> untagged development, multiarch timing).
+> untagged development, multiarch timing; limiter linear-dB preview
+> attack ramps and release Character selector; Clipper ceiling moved
+> above 0 dBFS with exact level and ringing guard deferred to M3;
+> Waveshaper enable switch removed, Steepness 0 % is exact identity,
+> Clipper keeps its checkbox).
 > Source of truth: [../human/TryHard_FR.md](../human/TryHard_FR.md) (the
 > contract). Owner rulings live in [doc/ai/decisions.md](../../../../doc/ai/decisions.md);
 > this document holds the implementation decisions that resolve FR §11.
@@ -153,7 +157,7 @@ as inspiration/reference in the repository `README.md`.
   to none at ≥176.4 kHz), stereo link blended in linear gain (at 100 %
   both channels take the lower linear gain = greater reduction).
   Confirms our link semantics; architecture is different from our
-  sliding-min/envelope limiter and depends on LSP's own DSP/math stack,
+  preview-envelope limiter and depends on LSP's own DSP/math stack,
   so not a drop-in. Decision: keep our own limiter (§3.6); retain fixed
   4× / 64-sample latency rather than LSP's rate-aware factor; no code
   imported.
@@ -190,7 +194,7 @@ Maps to FR-9..FR-19 and FR-22; quality FR-1, FR-2, FR-4.
 Fixed signal flow (no reorder, no other stages):
 
 ```
-Global Gain -> Side Trim (M/S) -> [Waveshaper] -> [Clipper] -> Limiter
+Global Gain -> Side Trim (M/S) -> Waveshaper (Steepness, 0% = identity) -> [Clipper] -> Limiter
 ```
 
 - **Sample rates:** algorithms are sample-rate algebraic; `prepareToPlay`
@@ -212,9 +216,12 @@ Global Gain -> Side Trim (M/S) -> [Waveshaper] -> [Clipper] -> Limiter
 - **Host bypass (FR-10):** `processBlockBypassed` copies input to output
   bit-exact and runs no stage, no limiter, no resampler, no final clamp
   and no meter update. Host bypass is the only full bypass.
-- **Stage bypass (FR-20):** a disabled Waveshaper or Clipper returns its
-  own input sample bit-exact (truth-table branch, no multiply by a smoothed
-  gain). Enable/disable transitions are click-free (§3.7).
+- **Stage identity (FR-20):** a disabled Clipper returns its own input
+  sample bit-exact (truth-table branch, no multiply by a smoothed gain);
+  Clipper enable/disable transitions are click-free (§3.7). The Waveshaper
+  is always in the path and has no enable switch: at `s == 0` its kernel
+  returns the input bit-exact (identity branch, §3.3); Steepness reaches
+  identity through its 20 ms smoother and snaps to exact 0.
 
 ### 3.2 Global Gain and Side Trim (FR-12, FR-13, FR-14, FR-28)
 
@@ -373,10 +380,11 @@ Properties proved/checked by tests (§7):
     symmetry) and the M4 alias-floor measurement records the residual
     (see §7).
 - **Parameter mapping:** Steepness 0…100 % with 0.1 % parameter step;
-  smoothed 20 ms one-pole in `s`. While the stage is OFF the smoother
-  tracks the parameter target silently; enabling resumes with the current
-  Steepness. At `s == 0` the kernel returns `x` bit-exact even while the
-  checkbox is ON; OFF is a stage-level exact bypass (FR-20).
+  smoothed 20 ms one-pole in `s`. There is no separate stage enable: at
+  `s == 0` (and below the `1e-6` guard) the kernel returns `x` bit-exact,
+  which is the stage's off/identity state (FR-20). Steepness follows host
+  automation at all times; the smoother snaps to exact `0` when within
+  its snap epsilon, so identity is bit-exact after settling.
 - **Reset/routing:** memoryless, so no per-stage state to clear. At 4×
   processing the same formula is evaluated on the 4× samples (§3.5).
 - **Cost:** one `expm1` always, plus one `expm1` when `|x| > 1`, per
@@ -391,13 +399,22 @@ Properties proved/checked by tests (§7):
 
 ### 3.4 Clipper (FR-17, FR-25)
 
-Fixed soft clipper, no user control; per-channel independent; memoryless;
-symmetric about zero. Contract constants:
+Fixed soft clipper; its only user control is its enable checkbox (FR-17,
+default OFF; curve, ceiling and knee are fixed); per-channel independent;
+memoryless; symmetric about zero. Owner ruling 2026-12-28 (supersedes the 2026-12-26
+ceiling of −0.1 dBFS): the clipper ceiling is **fixed above 0 dBFS**,
+independent of the Limiter Ceiling (does not track it). The exact
+ceiling level, knee constants and guard margin are set in the M3
+milestone plan with recorded measurements; this section fixes the
+behavioural form. The 0.25 dB sine-knee width from the 2026-12-26 ruling
+is retained until M3 confirms the constants.
+
+Contract constants (symbolic; M3 fixes `C_clip_dB > 0`):
 
 ```
-C_clip = 10^(-0.1/20)  = 0.9885530947...   // contract ceiling -0.1 dBFS
-T_clip = 10^(-0.35/20) = 0.9605058184...   // linear edge (-0.35 dBFS)
-K_clip = C_clip - T_clip = 0.0280472763...
+C_clip = 10^(C_clip_dB/20) > 1.0      // contract ceiling above 0 dBFS
+T_clip = C_clip * 10^(-0.25/20)       // linear edge (-0.25 dB below ceiling)
+K_clip = C_clip - T_clip
 ```
 
 Transfer function for magnitude `u = |x|`, sign restored:
@@ -411,38 +428,41 @@ else
     y = sign(x) * C;                                   // flat ceiling
 ```
 
-- **Knee:** starts at `T` (−0.35 dBFS) and ends at `T + πK/2` =
-  1.0045624 (+0.0395 dBFS), reaching amplitude `C_clip` (−0.1 dBFS). The
-  output span of the knee is exactly 0.25 dB; input span is ~0.39 dB.
-  Continuity: at `u=T`, value `T`, slope `cos(0)=1`; at the upper edge,
-  value `T+K=C_clip`, slope `cos(π/2)=0`; outside slope 0. C1 continuous,
-  monotone non-decreasing, never exceeds `C_clip` in exact arithmetic.
-  Signals at or below `T` pass bit-exact.
-- **Fixed, not tracking:** the ceiling does not follow the Limiter
-  Ceiling; both limits are independent, and the final output clamp uses
-  the stricter active one (§3.5).
-- **4× guard (owner ruling 2026-12-27, guard halved same day):** because
-  FIR decimation can ring above a flat top, the Clipper's 4× processing
-  uses an internal ceiling slightly below the contract ceiling. Constants
-  live in `constants.h` and are provisional `kClipGuardDb = 0.05 dB`
-  (working ceiling `C_work` no lower than −0.15 dBFS):
+- **Knee:** starts at `T` (0.25 dB below `C_clip`) and ends at input
+  `T + πK/2` (about 0.14 dB above `C_clip` in dB terms), reaching
+  amplitude `C_clip`. The output span of the knee is exactly 0.25 dB;
+  input span is ~0.39 dB. Continuity: at `u=T`, value `T`, slope
+  `cos(0)=1`; at the upper edge, value `T+K=C_clip`, slope `cos(π/2)=0`;
+  outside slope 0. C1 continuous, monotone non-decreasing, never exceeds
+  `C_clip` in exact arithmetic. Signals at or below `T` pass bit-exact.
+- **Fixed, not tracking:** the ceiling is fixed above 0 dBFS and does not
+  follow the Limiter Ceiling. Since Limiter Ceiling is 0…−3 dBFS, the
+  clipper ceiling is always higher; the Limiter remains the final output
+  ceiling and catches what remains at its lower ceiling (§3.5).
+- **4× guard (owner ruling 2026-12-28, supersedes the 0.05 dB/−0.15 dBFS
+  cap tied to the retired −0.1 dBFS ceiling):** the ringing guard is
+  retained as an M3-tuned margin. FIR decimation can ring above a flat
+  top; the Clipper's 4× processing uses an internal working ceiling
+  slightly below the contract clipper ceiling:
 
   ```
-  C_work = C_clip * 10^(-kClipGuardDb/20)   // 10^(-0.15/20) at guard 0.05 dB
+  C_work = C_clip * 10^(-kClipGuardDb/20)
   T_work = C_work * 10^(-0.25/20)      // preserves the 0.25 dB knee shape
   K_work = C_work - T_work
   ```
 
   The same closed-form curve is evaluated with `C_work/T_work/K_work`
-  inside the 4× path. After decimation, a base-rate hard clamp at the
-  **contract** ceiling (later the final clamp at min(active ceilings),
-  §3.5) enforces `|y| <= C_clip` exactly. The guard is tuned by recorded
-  M3/M4 measurements (adversarial flat-topped signals at 44.1/48/96 kHz);
-  the owner-set ceiling on the guard is −0.15 dBFS working ceiling
-  (guard ≤ 0.05 dB); going lower needs a new owner ruling. It is never
-  allowed to remove the final clamp. Tests verify the contract ceiling
-  after downsampling on every path. (When the guard is zero or base-rate
-  M3 phase applies, `C_work == C_clip`, `T_work == T_clip`.)
+  inside the 4× path. Purpose of the guard: keep the post-decimation
+  peak overshoot close to the nominal clipper ceiling so the base-rate
+  limiter does not have to absorb extra ringing peaks (which would
+  diminish the clipper's contribution); it does not remove the ringing
+  waveform itself. The exact `kClipGuardDb` and any post-downsample
+  handling at `C_clip` in the Peak clipper path are fixed in M3 with
+  recorded measurements (adversarial flat-topped signals at
+  44.1/48/96 kHz). The final plugin output ceiling is the Limiter's
+  (§3.5); the clipper's ceiling guarantee at plugin output is met because
+  the limiter ceiling is always lower. Tests verify the clipper contract
+  ceiling after downsampling on every path.
 - **No Waveshaper guard:** the Waveshaper has no ceiling (it deliberately
   maps above 0 dBFS toward its +3 dBFS asymptote), and inside the shared
   4× path there is no decimation between Waveshaper and Clipper. No
@@ -464,29 +484,34 @@ else
 Owner ruling 2026-12-27: fixed 4×, no user control; one 4× path per mode,
 never cascaded resamplers.
 
-| Limiter mode | WS/Clip enabled | Path | Latency (base samples) |
+| Limiter mode | Nonlinear path active | Path | Latency (base samples) |
 |---|---|---|---|
-| Peak | both OFF | base-rate chain, **no resampler** (bit-exact path) | `L` |
-| Peak | either/both ON | base → shared 4× up → WS (if on) → Clip (if on) → 4× down → base limiter → final clamp | `64 + L` |
-| True Peak | both OFF | base → 4× up → bypass stages → 4× limiter → 4× down → final clamp | `64 + L` |
-| True Peak | either/both ON | base → 4× up → WS → Clip → 4× limiter → 4× down → final clamp | `64 + L` |
+| Peak | neither | base-rate chain, **no resampler** (bit-exact path) | `L` |
+| Peak | either/both | base → shared 4× up → WS (if Steepness > 0) → Clip (if on) → 4× down → base limiter → final clamp | `64 + L` |
+| True Peak | neither | base → 4× up → bypass stages → 4× limiter → 4× down → final clamp | `64 + L` |
+| True Peak | either/both | base → 4× up → WS (if active) → Clip (if on) → 4× limiter → 4× down → final clamp | `64 + L` |
 
-- `activeNonlinear = ws_enable || clip_enable`.
+- `activeNonlinear = shaperActive || clip_enable`, where `shaperActive =
+  (ws_steepness > 0) || (smoothed s > 0)`: the shared 4× path is needed
+  whenever the Waveshaper is not exact identity (including while its
+  smoother glides back to 0) or the Clipper is on. With Clipper OFF and
+  Steepness exactly 0 % the stage is exact identity and the Peak path has
+  no resampler (bit-exact).
 - `L = max(1, lround(0.0015 * sampleRate))` base samples: the **1.5 ms**
   lookahead (§3.6). In the 4× limiter the lookahead is `4*L` 4× samples
   (same 1.5 ms). (100 ms is the default Release time constant, not the
   lookahead; total reported latency is `L` or `64 + L` base samples.)
-- `getLatencySamples()` returns `L` for the all-off Peak path and
-  `64 + L` for every other path; the value is a pure function of
+- `getLatencySamples()` returns `L` for the all-inactive Peak path
+  (Steepness 0 %, Clipper OFF) and `64 + L` for every other path; the value is a pure function of
   sampleRate, limiter mode and `activeNonlinear` (FR-4). Changing
   topology updates a lock-free `desiredLatency` atomic; the processor's
   message-thread timer (30 Hz) calls `setLatencySamples()` (and host
   notification) when it changes. No host call/host notification runs on
   the audio thread.
 - **Peak mode semantics:** limiter operates at base rate on base-rate
-  samples; sample-peak ceiling is exact at the final output. If WS or
-  Clip is enabled, only that nonlinear section is oversampled (shared 4×
-  path); the limiter stays base-rate.
+  samples; sample-peak ceiling is exact at the final output. If
+  `activeNonlinear` is true, only the nonlinear section is oversampled
+  (shared 4× path); the limiter stays base-rate.
 - **True Peak semantics:** the entire chain from the nonlinear stages
   through the limiter runs at 4×; the limiter detector sees 4× samples
   (sample peak at 4× = BS.1770-style inter-sample estimate). After the
@@ -517,29 +542,33 @@ never cascaded resamplers.
 
 1. Guard margins sit only at decimation boundaries, never stage after
    stage. The Waveshaper carries no guard (no ceiling, and no decimation
-   between Waveshaper and Clipper). The Clipper carries the 0.05 dB
-   working margin of §3.4 (`C_work`, working ceiling no lower than
-   −0.15 dBFS). In True Peak mode the 4× limiter targets `C_lim_work =
+   between Waveshaper and Clipper). The Clipper carries the M3-tuned
+   working margin of §3.4 (`C_work`; exact `kClipGuardDb` fixed in M3).
+   In True Peak mode the 4× limiter targets `C_lim_work =
    C_lim * 10^(-kLimiterGuardDb/20)` with provisional
    `kLimiterGuardDb = 0.10 dB`, same tuning rule as §3.4. This aims
    normal decimation ringing under the contract ceiling. There is no
    separate stricter guard stage after each stage; the always-on final
    base-rate clamp below is the one strict stage.
 2. At the plugin output (base rate, after any downsampling and after the
-   limiter), a memoryless **final clamp** enforces the contract ceilings
-   exactly per channel:
+   limiter), a memoryless **final clamp** enforces the contract limiter
+   ceiling exactly per channel:
 
    ```
-   C_final = clip_enable ? min(C_lim, C_clip) : C_lim
+   C_final = C_lim
    y = clamp(y, -C_final, +C_final)
    ```
 
-   It only catches residual FIR ringing, rounding or smoothing residue;
-   it is always active and cannot be disabled. Tests measure how often it
-   is active; the M3/M4 evidence tunes the guard values within the
-   recorded limits. A Peak-mode Clipper path also applies the same
-   base-rate clamp at `C_clip` immediately after its downsample, before
-   the base-rate limiter, so the limiter sees a clean clipper result.
+   The Clipper ceiling is fixed above 0 dBFS and Limiter Ceiling is
+   0…−3 dBFS, so the Limiter ceiling is always the stricter final
+   ceiling; the final clamp is `C_lim` in every path, with or without
+   the Clipper. It only catches residual FIR ringing, rounding or
+   smoothing residue; it is always active and cannot be disabled. Tests
+   measure how often it is active; the M3/M4 evidence tunes the guard
+   values within the recorded limits. In the Peak-mode Clipper path,
+   whether a base-rate clamp at `C_clip` is also applied immediately
+   after the clipper downsample (before the base-rate limiter) is settled
+   with the guard in M3; the final output ceiling stays `C_lim`.
 3. **True Peak guarantee:** after the 4× limiter and final downsample,
    tests verify the output's true peak with an independent 4×/8×
    reference estimator on adversarial inter-sample-peak signals (fs/4
@@ -549,82 +578,137 @@ never cascaded resamplers.
    if the provisional guard is insufficient, it is raised before exit and
    the value is updated in this TS/decision log. The final sample clamp
    is always part of the guarantee for sample peaks.
-4. Guard margins make steady limited/clipped peaks sit up to the guard
-   dB below the contract ceiling; the contract *never* allows exceeding
-   it. Guard values are the minimum that pass the M3/M4 ceilings tests.
+4. Guard margins make steady limited/clipped stage peaks sit up to the
+   guard dB below their stage contract ceilings; the plugin output
+   contract *never* allows exceeding the active Limiter ceiling. Guard
+   values are the minimum that pass the M3/M4 ceilings tests.
 
 ### 3.6 Limiter (FR-18, FR-19, FR-26)
 
-Always in the path; ceiling is threshold. No attack or auto-release user
-control; Release is the only time control.
+Always in the path; ceiling is threshold. No attack user control; Release
+and Character are the only time controls.
 
 #### Parameters and domain
 
 - Ceiling `C_dB ∈ [-3, 0]` dBFS, default 0; `C_lim = 10^(C_dB/20)`.
-  Ceiling is used immediately (no smoothing lag that would allow the old,
-  higher ceiling to be exceeded); gain smoothing handles the audio
-  transition.
-- Release `R ∈ [10, 1000]` ms log, default 100 ms; `R` is a **one-pole
-  time constant**: after a peak falls below the ceiling, gain reduction
-  recovers 63.2 % of the way toward unity in `R` ms. Release coefficient
-  changes are smoothed 20 ms to avoid audible slope jumps.
+  Ceiling is used immediately: the stored required reductions in the
+  lookahead window are recomputed with the current `C_work` so the new
+  ceiling holds at the emerging sample synchronously. Ceiling is not
+  audio-smoothed; an abrupt ceiling drop can cause an immediate gain
+  step, and the final clamp still enforces the ceiling.
+- Release `R ∈ [10, 1000]` ms log, default 100 ms; `R_s = R / 1000`
+  seconds. `R` is the **gain-reduction recovery time constant in dB**:
+  after a peak leaves the lookahead window, the remaining reduction
+  decays to 63.2 % of its starting dB value after `R` ms, for every
+  Character. Release time is smoothed 20 ms (one-pole per sample on
+  `R_s`, snapped on prepare/load).
+- Character: four-position discrete release-geometry choice, default
+  **Smooth**, non-automatable:
+
+  | Choice | `p` | Curve character |
+  |---|---|---|
+  | Aggressive | 1.0 | classic exponential dB release; fastest initial return |
+  | Quick | 1.25 | slightly slower onset, faster settle |
+  | Smooth | 1.5 | gentle onset, decisive settle |
+  | Calm | 2.0 | slowest onset, fastest settle after `R` |
+
+  Release recovery from anchor reduction `D0` (dB) over `t` samples is
+  `D_rel(t) = D0 * exp(-(t / (R_s * fr))^p)`; at `t = R_s * fr` the
+  reduction is `D0 * e^-1` (63.2 % recovered in dB). Changing Character
+  mid-release restarts the release segment from the current reduction
+  (value continuous, no step).
 - Link `ℓ ∈ [0, 1]` (0–100 %, default 100 %), smoothed 20 ms at the
   limiter processing rate.
 - Processing rate `fr`: base rate in Peak mode; 4× base rate in True Peak
   mode. Lookahead `L_proc`: `L_base = L` in Peak; `L_proc = 4*L` in True
   Peak (same 1.5 ms).
 
-#### Required gain, lookahead and envelope
+#### Required reduction, lookahead and envelope
 
-For each processing sample `n` per channel (mono: one channel):
-
-```
-r_ch[n] = min(1.0, C_work / max(|x_ch[n]|, 1e-12))
-```
-
-`C_work = C_lim` in Peak mode; `C_lim_work` (guard, §3.5) in True Peak.
-
-The audio is delayed by `L_proc` samples. At output time `k` (corresponding
-to delayed input `x[k]`), all required gains `r[k..k+L_proc]` are known.
-Maintain the sliding minimum over that future window:
+For each processing sample `n` per channel (mono: one channel), with
+`C_work = C_lim` in Peak mode and `C_lim_work` (guard, §3.5) in True Peak:
 
 ```
-m_ch[k] = min(r_ch[k], r_ch[k+1], ..., r_ch[k+L_proc])
+R_ch[n] = max(0, 20 * log10(|x_ch[n]| / C_work))     // required reduction, dB
 ```
 
-Implement the sliding minimum with a preallocated monotonic deque sized
-`L_proc+1` per channel (no allocation in `processBlock`). Then update the
-per-channel gain envelope `g_ch` with `g_prev` from the previous output
-sample:
+`R` is zero at or below the ceiling. A preallocated ring of `L_proc+1`
+required reductions per channel holds `R_ch[n-m]` for `m = 0..L_proc`
+(initialized zero). The audio is delayed by `L_proc` samples, so at
+processing sample `n` the emerging sample is `x_ch[n - L_proc]` (zero
+for `n < L_proc`) and the window `R_ch[n-m]` is known. Each sample
+contributes a **linear-in-dB preview ramp** that starts at 0 dB when it
+enters the window (`m = 0`) and reaches its required reduction at its
+deadline (`m = L_proc`):
 
 ```
-tau_attack = max(1.0, L_proc / 4.6)          // samples; ~99 % in lookahead
-tau_release = R_seconds * fr                  // samples
-
-if (m_ch[k] < g_prev)
-    g_raw = m_ch[k] + (g_prev - m_ch[k]) * exp(-1/tau_attack)   // attack
-else
-    g_raw = m_ch[k] + (g_prev - m_ch[k]) * exp(-1/tau_release)  // release
-
-if (m_ch[k] >= 1 - 1e-6 && g_raw > 1 - 1e-6)
-    g_raw = 1.0;                              // exact unity snap
-g_safe_ch = min(g_raw, r_ch[k]);              // hard per-sample ceiling safety
+A_ch[n] = max over m = 0..L_proc of (m / L_proc) * R_ch[n - m]
 ```
 
-Initial state: delay lines silent/zero, `g = 1.0`, sliding-min buffers
-filled with 1.0. Because the gain reduction starts when a peak enters the
-lookahead window, it ramps down over the 1.5 ms before the delayed peak
-emerges; `g_safe = min(g_raw, r[k])` closes any residual smoothing gap.
-While all samples in the window are below ceiling, `m = 1`, the envelope
-snaps to exactly `1.0`, and the output is the delayed sample multiplied
-by 1.0 (bit-exact pass-through in Peak base path apart from the reported
-lookahead latency). In True Peak mode the signal traverses the linear 4×
-resampler; "unchanged below ceiling" means no gain reduction (unity DC/
-passband transfer, fixed latency).
+Properties:
+
+- The `m = L_proc` term gives `A_ch[n] >= R_ch[n - L_proc]`: the preview
+  envelope already meets the emerging sample's required reduction, so
+  the ceiling holds by construction without a gain step.
+- The `m = 0` term has weight 0, so `A_ch[n] >= 0` and a new peak starts
+  its ramp from 0 dB at window entry.
+- Classic linear-in-dB attack over the lookahead: a required reduction
+  `D` is reached exactly at the deadline, with slope `D / L_proc` dB per
+  sample; no ease or C1/C2 shaping. Active ramps combine by `max`, so
+  the envelope is continuous in value; slope corners where the dominant
+  ramp switches are accepted.
+- `A` is computed from the preallocated ring in `O(L_proc)` per sample
+  per channel; no allocation in `processBlock` (no deque is needed).
+- When the ceiling changes, the stored window reductions are recomputed
+  from the stored input window with the new `C_work` before evaluating
+  `A`, so the new ceiling takes effect at the emerging sample
+  immediately.
+
+The per-channel reduction envelope `D_ch[n]` (dB, `>= A_ch[n]`) combines
+the preview with release. State: `releaseActive`, anchor `D0`, start
+sample `n_start`, Character `p`:
+
+```
+if A_ch[n] >= D_ch[n - 1]:
+    D_ch[n] = A_ch[n]                       // attack: follow preview ramp
+    releaseActive = false
+else:
+    if !releaseActive:
+        releaseActive = true
+        D0 = D_ch[n - 1]
+        n_start = n
+    t = n - n_start
+    D_rel = D0 * exp(-(t / (R_s * fr))^p)
+    if A_ch[n] >= D_rel:
+        D_ch[n] = A_ch[n]                   // preview caps; release ends
+        releaseActive = false
+    else:
+        D_ch[n] = D_rel
+
+if D_ch[n] < 1e-6:
+    D_ch[n] = 0.0                           // exact unity snap
+    releaseActive = false
+```
+
+Changing Character while a release segment is active restarts the
+segment from the current reduction (`D0 = D_ch[n - 1]`, `n_start = n`,
+new `p`), so the value is continuous. Initial state: delay lines
+silent/zero, required-reduction rings zero, reduction history zero,
+`D_ch[-1] = 0`, `releaseActive = false`. Per-channel gain is
+`g_safe_ch = 10^(-D_ch[n] / 20)`. Since
+`D_ch[n] >= A_ch[n] >= R_ch[n - L_proc]`,
+`|x[n - L_proc] * g_safe_ch| <= C_work` in exact arithmetic; the output
+multiply and final clamp keep the ceiling with rounding guard only.
+While all samples in the window are below ceiling and no release is
+active, `A = D = 0`, `g = 1.0` exactly, and the output is the delayed
+sample multiplied by 1.0 (bit-exact pass-through in the Peak base path
+apart from the reported lookahead latency). In True Peak mode the
+signal traverses the linear 4× resampler; "unchanged below ceiling"
+means no gain reduction (unity DC/passband transfer, fixed latency).
 
 #### Channel link (FR-19)
 
-For stereo, after the per-channel envelopes and safety clamp:
+For stereo, after the per-channel envelopes:
 
 ```
 g_shared = min(g_safe_L, g_safe_R)            // worst-case linear gain
@@ -640,8 +724,8 @@ g_eff_ch   = 10^(GR_eff_ch / 20)
   (the more negative `GR`, equivalently `max` reduction, never the
   smaller one); intermediate values blend in dB, exactly as ruled.
 - Safety: `GR_shared <= GR_own_ch` and `ℓ ∈ [0,1]` ⇒
-  `GR_eff_ch <= GR_own_ch` ⇒ `g_eff_ch <= g_safe_ch <= r_ch[k]`, so the
-  ceiling holds for every link value and every channel.
+  `GR_eff_ch <= GR_own_ch` ⇒ `g_eff_ch <= g_safe_ch`, so the ceiling
+  holds for every link value and every channel.
 - Mono: one channel, `g_eff = g_safe`; link has no effect.
 - Meter source: worst-channel `GR_eff` (§3.8).
 
@@ -659,32 +743,38 @@ g_eff_ch   = 10^(GR_eff_ch / 20)
 Three topology cases:
 
 1. **Host bypass** (§3.1): copy bit-exact, no processing.
-2. **Stage toggle without topology change** (True Peak mode: 4× path
-   always present; Peak mode: toggling one nonlinear stage while the other
-   stays ON): 5 ms linear dry/wet crossfade inside the fixed path between
-   the stage's exact input (bypass) and its processed output; after the
-   fade the disabled stage executes the exact bypass branch, and the
-   enabled stage is fully active. Checkbox state is immediate; the
-   crossfade is an audio-transition state machine, not a delaying of the
-   persisted parameter.
+2. **Clipper toggle without topology change** (True Peak mode: 4× path
+   always present; Peak mode with `shaperActive` already true, so the
+   shared nonlinear path is already active): 5 ms linear dry/wet crossfade
+   inside the fixed path between the Clipper's exact input (bypass) and
+   its processed output; after the fade the disabled Clipper executes the
+   exact bypass branch, and the enabled Clipper is fully active. Checkbox
+   state is immediate; the crossfade is an audio-transition state
+   machine, not a delaying of the persisted parameter.
 3. **Topology change** (Peak mode toggling `activeNonlinear` false→true
-   or true→false; Limiter Mode Peak↔True Peak): output latency changes
+   or true→false — Clipper toggled while Steepness is 0 %, or Steepness
+   leaving/returning to exact 0 % while Clipper is OFF; Limiter Mode
+   Peak↔True Peak): output latency changes
    and/or limiter domain changes. The chain fades the output to zero over
    5 ms, swaps to the new topology, clears the new path's transient state
-   (delay lines, sliding minima, envelopes to unity, oversampler history,
+   (delay lines, required-reduction rings, envelopes to unity, oversampler history,
    meter window; parameter values/smoothers keep tracking), publishes the
    new `desiredLatency`, then fades in over 5 ms. A mode change also
    resets the output-peak hold (FR-27). If the target changes again
    mid-transition, the transition restarts toward the latest target; no
    hard switch or stale latency state occurs.
-- **Enable/disable crossfade vs FR-20:** after the 5 ms transition
-  completes, OFF is the exact bypass branch; tests confirm bit-exact
-  equality of stage output to its input when OFF.
+- **Clipper toggle vs FR-20:** after the 5 ms transition completes,
+  Clipper OFF is the exact bypass branch; tests confirm bit-exact
+  equality of Clipper output to its input when OFF. Waveshaper identity
+  is the exact `s == 0` kernel branch (no crossfade; the 20 ms smoother
+  takes Steepness there and snaps).
 - **Limiter mode** is the modality pill; switching Peak↔True Peak always
   follows case 3.
-- **Ceiling/Release changes** while playing: ceiling takes effect
-  immediately in `r` and `C_final`; envelope smoothing/lookahead avoids
-  steps; Release coefficient is smoothed 20 ms.
+- **Ceiling/Release/Character changes** while playing: ceiling takes
+  effect immediately in the recomputed window reductions and `C_final`
+  (an abrupt ceiling drop may step the gain; the clamp always enforces
+  the ceiling); Release time is smoothed 20 ms; Character change restarts
+  the release segment from the current reduction (value continuous).
 - **Parameter smoothing** for automatable continuous controls (Global
   Gain, Side Trim, Steepness, Link): one-pole 20 ms per sample at the
   parameter's stage rate, initialized/snap-reset to the stored target on
@@ -705,7 +795,7 @@ deterministically in `prepareToPlay` and on topology changes as noted.
 | **Clip depth** (Clipper) | Incoming peak `P_max` over rolling 300 ms (monotonic deque of per-frame max `|x|` across channels) at Clipper input; `raw_db = max(0, 20*log10(P_max / C_work))`; smoothed in dB by one-pole `tau = 300 ms` at clipper rate; snap to 0 when `< 0.01 dB`. | 300 ms rolling max + 300 ms smoothing. Zero when curve untouched (below `T_work` or below ceiling); disabled resets to 0. | Numeric uncapped dB, one decimal, ASCII (e.g. `+12.3 dB` / `0.0 dB`); no bar. | None (auto). |
 | **Limiter gain reduction** | Effective applied gain reduction: `GR = -20*log10(min_ch(g_eff_ch))` (worst channel, ≥ 0 dB; mono single channel). | Fast attack (instantaneous per processing block/sample); release one-pole `tau = 300 ms` in dB. | Bar hanging downward from top, scale 0 dB at top to −10 dB at bottom; numeric exact dB readout uncapped beyond −10 (one decimal). | None (auto). |
 | **Output peak** | Peak mode: sample peak `max|y_ch|` of the final output after final clamp (dBFS). True Peak mode: true-peak estimate `max|y4|` from a dedicated 4× monitor interpolator (same §3.5 FIR class) on the final clamped base-rate output (dBTP). | Fast attack (per block max); release one-pole `tau = 300 ms` in dB for the bar. Numeric hold = maximum since last reset, updated audio-side with lock-free max; floor display at −60.0; reset request consumed at block boundary. | Bar grows upward, scale −24…0 dB linear in dB; numeric hold down to −60.0, unit label `dBFS` (Peak) / `dBTP` (True Peak). | Click numeric hold resets; limiter mode switch resets hold; plugin/state prepare resets. |
-| **Pre-shaper over-0 lamp** | Sample peak immediately after Global Gain + Side Trim, on decoded L/R (mono single channel): trips on strictly `|x| > 1.0` (exactly 0 dBFS does not trip). Armed only while `ws_enable`; when OFF lamp is greyed/off and detector reset. | Hold `round(0.5 * sampleRate)` samples after last over sample, auto-release; no latch/reset; no numeric/bar. | Single red fault lamp in Waveshaper column, anchored to input/left edge; captions `Over 0 dB` and `Lower Gain/Side` (ASCII); grey/off when disarmed. | None (auto). |
+| **Pre-shaper over-0 lamp** | Sample peak immediately after Global Gain + Side Trim, on decoded L/R (mono single channel): trips on strictly `|x| > 1.0` (exactly 0 dBFS does not trip). Armed only while the Waveshaper is active (Steepness target or smoothed `s` above 0); at exact Steepness 0 % (`s == 0`) lamp is greyed/off and detector reset. | Hold `round(0.5 * sampleRate)` samples after last over sample, auto-release; no latch/reset; no numeric/bar. | Single red fault lamp in Waveshaper column, anchored to input/left edge; captions `Over 0 dB` and `Lower Gain/Side` (ASCII); grey/off when disarmed. | None (auto). |
 
 - Lock-free transport: audio-thread writes block maxima / smoothed values
   to atomics; UI reads atomics on its 30 Hz timer. UI click sets an atomic
@@ -753,12 +843,12 @@ All parameter IDs, ranges, defaults and automation flags (FR-11, FR-21):
 |---|---|---|---|---|---|---|
 | `global_gain` | float | −24 … +24 | 0 | **yes** | dB / `Global Gain` | step 0.01; 20 ms one-pole linear gain |
 | `side_trim` | float | −3 … +3 | 0 | **yes** | dB / `Side Trim` | step 0.01; 20 ms one-pole k; mono inert |
-| `ws_enable` | bool | OFF / ON | OFF | no | `Waveshaper` | checkbox; default off; crossfade §3.7 |
-| `ws_steepness` | float | 0 … 100 | 0 | **yes** | % / `Steepness` | step 0.1; maps `s = value/100`; 20 ms smoothing |
+| `ws_steepness` | float | 0 … 100 | 0 | **yes** | % / `Steepness` | step 0.1; maps `s = value/100`; 20 ms smoothing; 0 % = exact identity (no enable parameter) |
 | `clip_enable` | bool | OFF / ON | OFF | no | `Clipper` | checkbox; default off |
 | `lim_mode` | choice | `Peak` (0), `True Peak` (1) | Peak | no | `Mode` | pill; path/latency transition §3.7 |
 | `lim_ceiling` | float | −3 … 0 | 0 | no | dBFS / `Ceiling` | step 0.01; immediate ceiling target |
-| `lim_release` | float | 10 … 1000 (log) | 100 | no | ms / `Release` | log mapping (100 ms midpoint); τ definition §3.6; coefficient smoothed 20 ms |
+| `lim_release` | float | 10 … 1000 (log) | 100 | no | ms / `Release` | log mapping (100 ms midpoint); dB recovery time constant §3.6; release time smoothed 20 ms |
+| `lim_character` | choice | `Aggressive` (0), `Quick` (1), `Smooth` (2), `Calm` (3) | Smooth (index 2) | no | `Character` | release geometry `p = 1.0/1.25/1.5/2.0`, see §3.6 |
 | `lim_link` | float | 0 … 100 | 100 | **yes** | % / `Link` | step 0.1; maps `ℓ = value/100`; 20 ms smoothing |
 | `zoom` | choice | `75%`, `100%`, `125%`, `150%`, `200%` | 100% (index 1) | no | `Zoom` | UI only; persists (FR-29) |
 
@@ -775,10 +865,13 @@ All parameter IDs, ranges, defaults and automation flags (FR-11, FR-21):
   targets and all DSP state resets, so load renders identically offline
   or realtime and across hosts on the platform.
 - **Smoothing summary:** automatable continuous controls and Release
-  coefficient use per-sample one-pole; 20 ms unless stated; exact snap at
+  time use per-sample one-pole; 20 ms unless stated; exact snap at
   targets when within `1e-7` (or `1e-6` for unity gain/link) so neutral
-  values are exact and bit-exact paths exist. Mode/enable transitions are
-  §3.7 state machines; zoom is UI-only.
+  values are exact and bit-exact paths exist. Character is a discrete
+  choice whose change restarts the release segment from current
+  reduction. Limiter-mode and Clipper-enable transitions are §3.7 state
+  machines; Steepness reaches identity through its smoother with exact
+  snap at 0; zoom is UI-only.
 
 ## 6. UI specification (FR-23..FR-31; `doc/ai/visual-grammar.md`)
 
@@ -833,15 +926,17 @@ iteration discipline). Panel logical coordinates:
 - **Global Gain:** amber-ringed rotary, caption `Global Gain` / `dB`.
 - **Side:** amber-ringed rotary, caption `Side Trim` / `dB`; mono grey
   state per FR-28.
-- **Waveshaper:** checkbox caption `Waveshaper` (dims off);
-  amber-ringed rotary `Steepness` / `%`; over-0 lamp anchored to the
-  column's left/input edge with `Over 0 dB` and `Lower Gain/Side`; red
-  when lit, grey/off when disarmed.
+- **Waveshaper:** amber-ringed rotary `Steepness` / `%` (no enable
+  checkbox; 0 % = identity); over-0 lamp anchored to the column's
+  left/input edge with `Over 0 dB` and `Lower Gain/Side`; red when lit,
+  grey/off when disarmed (Steepness 0 %).
 - **Clipper:** checkbox caption `Clipper` (dims off); clip-duty bar
   hanging downward from top (0–100 %, caption/unit `Duty %`); clip-depth
   numeric (caption `Depth dB`), no bar; both zero when untouched.
 - **Limiter:** mode pill `Peak` / `True Peak` (caption `Mode`, never
   dims); non-automatable rotaries `Ceiling` / `dBFS`, `Release` / `ms`;
+  non-automatable four-position stepped rotary `Character` (choices
+  `Aggressive`, `Quick`, `Smooth`, `Calm`, caption `Character`);
   amber-ringed rotary `Link` / `%`; gain-reduction bar hanging downward
   from top (0 at top to −10 dB at bottom, caption `GR dB`) with numeric
   exact readout; no amber ring on non-automatable controls.
@@ -922,10 +1017,11 @@ display on next poll/write.
 **Clipper (M3/M4):** below `T` bit-exact identity; ceiling never exceeded
 (dense inputs incl ±24 dBFS); odd symmetry; monotonic; C1 value/slope
 matches at `T` and upper knee edge; flat at `C` above edge; exact
-constants; no NaN/Inf; float/double tolerance; per-channel independence;
-after 4× downsample (M4) adversarial flat-topped signals never exceed
-contract ceiling after clamp; record guard value, clamp activation count,
-alias/ringing floor. Stage OFF bit-exact identity test.
+constants (fixed in M3); no NaN/Inf; float/double tolerance; per-channel
+independence; after 4× downsample (M4) adversarial flat-topped signals
+stay within the clipper's measured guard/clamp contract and final output
+never exceeds the Limiter ceiling; record guard value, clamp activation
+count, alias/ringing floor. Clipper OFF bit-exact identity test.
 
 **Global Gain / Side Trim (M1):** range endpoints, 0 dB exact identity
 (after snap), ±24/±3 dB values; Side Trim mono sum invariant
@@ -940,15 +1036,27 @@ automation at rapid rate no clicks/NaN; chunk invariance.
   after clamp; no overshoot from attack/release; below-ceiling signal no
   gain reduction (unity gain exact after lookahead; Peak bit-exact
   multiply by 1.0).
-- Release: measure recovery time constant: at `R=100 ms`, 63.2 %
-  recovery at ~100 ms; `R=10` and `R=1000 ms` endpoints; monotonic
-  with R; coefficient smoothing no step; release starts after peak
-  output.
+- Attack/lookahead: linear-in-dB preview ramps `A[n] = max_m (m/L_proc)
+  * R[n-m]` land exactly on the required reduction at the deadline with
+  no gain step; `A[n] >= R[n-L_proc]` keeps the ceiling by construction;
+  gain reduction begins in the lookahead window before peak output;
+  ramp values/slopes linear in dB (no ease smoothing); slope corners at
+  dominant-ramp switches allowed; dense ceilings 0, −0.5, −1, −3 dBFS
+  with impulses, DC, sines, square, deterministic noise, ramps; output
+  finite everywhere.
+- Release/Character: dB-domain curve `D_rel(t) = D0 * exp(-(t/(R_s*fr))^p)`
+  for Character `p = 1.0/1.25/1.5/2.0` (Aggressive/Quick/Smooth/Calm,
+  default Smooth); at `t = R` ms every choice recovers 63.2 % of the dB
+  reduction; shape ordering (slower onset for larger `p`); `R=10` and
+  `R=1000 ms` endpoints; monotonic in `R`; release-time smoothing 20 ms
+  (no slope step on change); release starts after peak output; Character
+  change mid-release restarts the segment from current reduction with no
+  value step; snap to exact 0 dB below `1e-6` dB resumes bit-exact
+  unity.
 - Lookahead/latency: impulse at output after exactly `L` (Peak base) or
-  `64+L` (True Peak / Peak nonlinear) base samples; lookahead warning
-  gain reduction begins before peak; no output before latency; reported
-  `getLatencySamples` matches formula for every mode/active state and
-  sample rate.
+  `64+L` (True Peak / Peak nonlinear) base samples; no output before
+  latency; reported `getLatencySamples` matches formula for every
+  mode/active state and sample rate.
 - Link: `ℓ=0` channels independent (gain differences preserved when one
   channel peaks); `ℓ=1` both channels same gain = min; `ℓ=0.5` matches
   `GR_own + 0.5*(GR_shared-GR_own)` tolerance; ceiling holds at every
@@ -959,21 +1067,24 @@ automation at rapid rate no clicks/NaN; chunk invariance.
   reference estimator (M4 exit gate); sample clamp exact; oversampler
   DC gain 1.0, stopband/image rejection, linear-phase symmetry,
   round-trip latency exactly 64 base samples.
-- Topology/transitions: host bypass bit-exact; WS/Clip OFF bit-exact
-  stage output; enable/disable crossfade continuous (bounded sample
-  discontinuity), topology fade-swap-fade no click, latency atomic
-  updates, meter hold reset on mode switch; rapid toggle stress no
-  NaN/Inf/leak/double-free (sanitizer).
-- Smoothing/state: state version round-trip includes all ten parameters
-  (incl. zoom), defaults FR-11, unknown version ignored; smoothers snap
-  on prepare/load; offline == realtime chunks.
+- Topology/transitions: host bypass bit-exact; Clipper OFF bit-exact
+  stage output; Steepness 0 % bit-exact identity; Clipper enable/disable
+  crossfade continuous (bounded sample discontinuity), topology
+  fade-swap-fade no click, latency atomic updates, meter hold reset on
+  mode switch; rapid toggle/automation stress no NaN/Inf/leak/double-free
+  (sanitizer).
+- Smoothing/state: state version round-trip includes all ten
+  parameters (incl. `lim_character` and zoom; no `ws_enable`), defaults
+  FR-11, unknown version ignored; smoothers snap on prepare/load;
+  offline == realtime chunks.
 
 **Meters (M2/M3/M5):** duty window 300 ms exact fraction/count; clears to
 zero; depth formula/clamp/smoothing zero when untouched; GR worst-channel
 and scaling 0…−10/numeric beyond; output peak bar scale and 300 ms
 release; hold reset click and mode-switch reset; over-0 lamp strictly
-`>1.0` (1.0 exact does not trip), armed only WS ON, 500 ms sample-based
-hold; atomics no locks; disabled stages read zero; no meter changes
+`>1.0` (1.0 exact does not trip), armed only while effective Steepness
+> 0 %, 500 ms sample-based hold; atomics no locks; disabled stages read
+zero; no meter changes
 audio (bit-exact audio with/without meter reads).
 
 **Host/manual matrix (M5):** Reaper macOS/Linux and Ardour macOS/Linux
@@ -1005,9 +1116,9 @@ multiarch run is a milestone-exit checkpoint.
 | Milestone | Goal / scope | Exit criteria (FR) | Release state |
 |---|---|---|---|
 | **M0 — scaffold, identity, plumbing** | Plugin directory/CMake, identity metadata, buses (mono/stereo), parameter table/APVTS, state v1, host bypass, test scaffold, SPDX headers, AGPLv3 notices, lane wiring (`tryhard_dev`, `check-all --plugin tryhard`), initial docs. | Builds VST3/CLAP/AU in macOS preset; plugin loads with identity; `tryhard.*` test lane green; state round-trip all ten params/defaults; host bypass bit-exact; params persistence (FR-3, FR-5, FR-6, FR-7, FR-8, FR-10, FR-11, FR-21 metadata, FR-22 buses). | untagged |
-| **M1 — core chain, Peak limiter** | Global Gain, Side Trim (mono inert logic), Peak limiter (ceiling/release/link, lookahead, final clamp), 20 ms smoothing, latency reporting Peak, GR/output meter detector internals; red/green tests. | FR-12, FR-13, FR-14 DSP/processor behavior, FR-18 Peak limiter behavior, FR-19 link (min+dB), FR-4 Peak latency, FR-21 DSP automation smoothing, FR-1/FR-2 tests; limiter ceiling/release/link/latency/state tests green; first multiarch checkpoint (Linux arm64 + x64 lanes green). True Peak mode selection may persist but processes as Peak until M4. | untagged |
-| **M2 — Waveshaper** | Waveshaper curve + numerical stability TDD; base-rate Peak integration of the stage (no oversampling yet); `plugins/tryhard/doc/human/waveshaper.md` human doc delivered; tests. | FR-15, FR-16 with full stability matrix, FR-20 stage bypass bit-exact; owner reviews assertions before implementation; human waveshaper doc current; curve tests green under sanitizers; multiarch checkpoint. | untagged |
-| **M3 — Clipper** | Clipper sine-knee curve + ceiling proof; base-rate Peak integration (no oversampling yet); clip duty/depth detector internals; tests. | FR-17 static ceiling/knee, FR-20 stage bypass bit-exact, FR-25 clip detector math; owner reviews assertions before implementation; ceiling tests green under sanitizers; multiarch checkpoint. | untagged |
+| **M1 — core chain, Peak limiter** | Global Gain, Side Trim (mono inert logic), Peak limiter (ceiling/release/link/character, linear-dB preview lookahead, final clamp), 20 ms smoothing, latency reporting Peak, GR/output meter detector internals; red/green tests. | FR-12, FR-13, FR-14 DSP/processor behavior, FR-18 Peak limiter behavior including Character, FR-19 link (min+dB), FR-4 Peak latency, FR-21 DSP automation smoothing, FR-1/FR-2 tests; limiter ceiling/release/character/link/latency/state tests green; first multiarch checkpoint (Linux arm64 + x64 lanes green). True Peak mode selection may persist but processes as Peak until M4. | untagged |
+| **M2 — Waveshaper** | Waveshaper curve + numerical stability TDD; base-rate Peak integration of the stage (no oversampling yet); `plugins/tryhard/doc/human/waveshaper.md` human doc delivered; tests. | FR-15, FR-16 with full stability matrix, FR-20 Steepness 0 % bit-exact identity; owner reviews assertions before implementation; human waveshaper doc current; curve tests green under sanitizers; multiarch checkpoint. | untagged |
+| **M3 — Clipper** | Clipper sine-knee curve + ceiling proof; base-rate Peak integration (no oversampling yet); clip duty/depth detector internals; tests. | FR-17 static ceiling/knee, FR-20 Clipper OFF bit-exact, FR-25 clip detector math; owner reviews assertions before implementation; ceiling tests green under sanitizers; multiarch checkpoint. | untagged |
 | **M4 — True Peak + oversampling** | Shared 4× polyphase FIR resampler; Peak nonlinear path becomes 4× through WS/Clip then downsampled before the base-rate limiter; True Peak mode runs one 4× path through WS/Clip/Limiter, downsampled after the limiter; guards + final base-rate clamp; topology transitions/latency updates; true-peak meter source; Waveshaper and Clipper base-rate ceiling tests re-run after decimation; adversarial ceiling/aliasing measurements recorded and guard values finalized. | FR-4 latency matrix; FR-17/18/20 ceilings after decimation; FR-18 True Peak mode with dBTP ceiling gate; FR-1 click-free topology transitions; FR-25/26/27 meter sources available; oversampler tests green; multiarch checkpoint. | untagged |
 | **M5 — panel, meters, host matrix, full contract** | 780×340 panel + all controls/meters/over-0 lamp/violet grammar; zoom child transform; 30 Hz readout loop; manual host matrix (Reaper/Ardour macOS+Linux; AU best-effort); user docs (usage/install/build/code-tour); owner eyeball iterations (size/visual). | Full FR contract: FR-1…FR-31 checked; FR-23..FR-31 UI/zoom/meters/lamp; FR-4 host latency matrix; FR-5/6 formats/platforms; FR-3 persistence; manual host matrix + offline/realtime evidence; `check-all.sh --plugin tryhard` green; multiarch checkpoint. | **first release** — owner cuts the first tag and CHANGELOG section (usable by end user) |
 
@@ -1023,13 +1134,13 @@ multiarch run is a milestone-exit checkpoint.
 
 | Risk | Handling |
 |---|---|
-| FIR decimation ringing exceeds Clipper/Limiter ceilings | Guard margins inside 4× paths + always-on final base-rate clamp at the stricter active ceiling (§3.4/§3.5); adversarial ceilings tests are M3/M4 exit gates; guard constants tuned by recorded measurement; no "bleeding" above configured ceiling. |
-| Guard makes steady peaks sit slightly below contract ceiling | Clipper guard provisional 0.05 dB (working ceiling ≥ −0.15 dBFS, owner cap); no Waveshaper guard; True Peak limiter guard provisional 0.10 dB; tuned to minimum passing measurements; documented in TS/decision log; final base-rate clamp remains strict. |
+| FIR decimation ringing exceeds Clipper/Limiter ceilings | Guard margins inside 4× paths + always-on final base-rate clamp at the Limiter ceiling (§3.4/§3.5); adversarial ceilings tests are M3/M4 exit gates; guard constants tuned by recorded measurement; no "bleeding" above configured Limiter ceiling; Clipper guard keeps decimation overshoot near its own nominal above-zero ceiling so the limiter does not absorb extra reduction. |
+| Guard makes steady peaks sit slightly below contract ceiling | Clipper guard is an M3-tuned margin (exact value fixed with the above-zero ceiling; no Waveshaper guard); True Peak limiter guard provisional 0.10 dB; tuned to minimum passing measurements; documented in TS/decision log; final base-rate clamp at Limiter ceiling remains strict. |
 | True-peak ceiling after final decimation (inter-sample) | 4× module guard + final base-rate clamp; M4 independent true-peak reference tests on phase-rotated/inter-sample workloads must pass before exit; guard raised if needed. |
 | Latency changes when toggling Peak nonlinear stages or Limiter Mode | Deterministic formula plus fade-to-zero topology swap and message-thread `setLatencySamples` publish; tests verify exact sample delay and host update; Fade masks audio discontinuity. |
 | 4× double-precision CPU on Asahi/Linux arm64 | Polyphase FIR keeps cost ~260 mult per pass per channel; measure M4 CPU; no arch intrinsics; plain portable loops first; optimize only with measured need. |
 | Waveshaper numerical cliff near Steepness 0 | `s == 0` branch, `s < 1e-6` guard, `expm1` stable forms; dense numerical TDD gate before implementation; float/double comparison tests. |
-| Hidden ceiling overshoot in smoothing/rounding | `g_safe = min(g_raw, r[k])`; final hard clamp always active; tests assert exact ceiling in dense adversarial suites. |
+| Hidden ceiling overshoot in smoothing/rounding | Preview landing `A[n] >= R[n-L_proc]` by construction; floating-point rounding guard; final hard clamp always active; tests assert exact ceiling in dense adversarial suites. |
 | Mono/stereo layout mis-detection or stale Side Trim UI | Atomic mono flag updated per block/prepare; DSP pass-through on mono; UI polls 30 Hz; tests for mono bus and layout switch. |
 | Meter thread-safety/click latency | Lock-free atomics only, audio writes/UI reads; reset flags consumed audio-side; no allocation or locks in audio path; sanitizer tests. |
 | Panel size/styles differ from owner expectation | 780×340 logical baseline fixed; M5 owner eyeball iterations per visual-grammar process; clamps keep text in columns at every zoom. |
@@ -1039,16 +1150,22 @@ multiarch run is a milestone-exit checkpoint.
 
 ### 10.1 Owner rulings already in the decision register
 
-`doc/ai/decisions.md` records (newest first, dated 2026-12-26/27):
+`doc/ai/decisions.md` records (newest first, dated 2026-12-26/28):
 host identity; reuse permitted for AGPLv3-compatible sources with
 attribution (supersedes the reference-only row; LSP LGPL-3.0-or-later
-and Airwindows MIT eligible, study/reuse allowed); Clipper fixed
-−0.1 dBFS with 0.25 dB sine knee and 0.05 dB working guard (working
-ceiling ≥ −0.15 dBFS); True Peak 4× ITU-style linear-phase FIR
+and Airwindows MIT eligible, study/reuse allowed); Waveshaper enable
+switch removed (Steepness 0 % is exact identity; Clipper keeps its
+checkbox as its only control, fixed curve/ceiling); Clipper fixed above
+0 dBFS with 0.25 dB sine knee, not tracking Limiter Ceiling, ringing
+guard retained for M3 tuning (supersedes the fixed −0.1 dBFS ceiling and
+its 0.05 dB/−0.15 dBFS cap); True Peak 4× ITU-style linear-phase FIR
 (superseded architecture row); limiter link shared worst-case linear
 gain (minimum of the two = greater attenuation, max reduction) + dB
 blend; limiter ceiling threshold + Release rotary 10–1000 ms
-log/default 100 ms non-automatable; waveshaper above-0 +3 dBFS
+log/default 100 ms non-automatable; limiter attack linear-in-dB
+preview ramps landing at the lookahead deadline and non-automatable
+Character selector (4 dB-domain release geometries, default Smooth);
+waveshaper above-0 +3 dBFS
 asymptote; S-shaped Waveshaper curve; meter scales/duty/depth/30 Hz;
 ceilings hard at output via guard + final base-rate clamp, no
 Waveshaper guard and no per-stage guard cascade; oversampling
@@ -1065,20 +1182,29 @@ this document, not product rulings; the owner may veto at review.
 |---|---|---|
 | Third-party code and licence compatibility | Reuse-first per FR §11: LSP LGPL-3.0-or-later and Airwindows MIT are AGPLv3-compatible and eligible for reuse/study with attribution; no new deps; provenance rule + table recorded; no third-party DSP imported at v0.1. | §2 |
 | Mono / stereo bus handling | Buses accept mono→mono and stereo→stereo only; layout read per block + atomic mono flag; Side Trim bypass on mono, grey/blocked UI, lives again on stereo; no no-side detector. | §3.1, §3.2, §6 |
-| Waveshaper curve | Original S-curve derivation with cited textbook building blocks, constants, `expm1` stability/threshold rationale, identity branch, low-level alias discussion, C1/monotonicity/endpoints/asymptote proofs/tests; cost; human doc M2. | §3.3 |
-| Clipper kernel | Fixed sine-knee formula C/T/K, C1 monotone ceiling proof, below-knee identity; 0.05 dB working guard (working ceiling ≥ −0.15 dBFS) + strict final clamp; no Waveshaper guard; LSP sine-knee checked for fit but independently written. | §3.4, §3.5 |
+| Waveshaper curve | Original S-curve derivation with cited textbook building blocks, constants, `expm1` stability/threshold rationale, identity branch at Steepness 0 % (the stage's off state, no enable parameter), low-level alias discussion, C1/monotonicity/endpoints/asymptote proofs/tests; cost; human doc M2. | §3.3 |
+| Clipper kernel | Fixed sine-knee formula C/T/K with ceiling above 0 dBFS (exact level fixed in M3), C1 monotone ceiling proof, below-knee identity; ringing guard retained as an M3-tuned margin + final clamp at Limiter ceiling; no Waveshaper guard; LSP sine-knee checked for fit but independently written. | §3.4, §3.5 |
 | LSP Clipper link | `slink` affects sidechain/ODP detector, not clip curve; no clipper link in TryHard; limiter link independently implemented. | §2.2, §3.6 |
 | Limiter | Peak and True Peak detectors, 4× BS.1770-style FIR, ceiling/lookahead/attack/release law, link min+dB, latency matrix (FR-4), guards/clamp. | §3.5, §3.6 |
-| Oversampling / aliasing policy | Fixed 4×: dedicated True Peak all-through path; Peak shared 4× for WS/Clip only when active; all-off Peak no resampler; 257-tap FIR, 64-sample base roundtrip latency; guard/clamp; CPU risk; tests. | §3.5, §7, §9 |
+| Oversampling / aliasing policy | Fixed 4×: dedicated True Peak all-through path; Peak shared 4× for WS/Clip only when active; all-inactive Peak no resampler; 257-tap FIR, 64-sample base roundtrip latency; guard/clamp; CPU risk; tests. | §3.5, §7, §9 |
 | Metering mechanics | Exact windows/ballistics for duty/depth/GR/output/lamp; atomics transport; 30 Hz UI poll. | §3.8, §6.4 |
-| Host identity and parameter plumbing | Identity values; ten parameter IDs/ranges/defaults/automation; state v1 params only incl. zoom; 20 ms smoothing; state load snap. | §1, §5 |
+| Host identity and parameter plumbing | Identity values; ten parameter IDs/ranges/defaults/automation (no `ws_enable`); state v1 params only incl. zoom; 20 ms smoothing; state load snap. | §1, §5 |
 | Panel implementation | 780×340 logical grid/columns, violet palette rule, amber rings, meter drawing/skins, zoom child transform, ASCII strings, four automation rings. | §6 |
 
 ### 10.3 Open items
 
-None at TS freeze. All non-product technical choices are fixed above;
-implementation measurement constants (guard dB, filter/alias evidence)
-are verification gates in M3/M4 with the initial values stated in §3.4
-and §3.5, and guard values only move in the safe direction (more margin)
-unless the owner rules otherwise. Owner freeze of this TS closes stage 2;
-stage 3 implementation starts only on explicit owner "go".
+One owner-deferred technical item: the Clipper's exact fixed ceiling
+above 0 dBFS (the above-zero direction is ruled), its knee constants,
+the ringing guard margin `kClipGuardDb`, and whether the Peak-mode
+Clipper path keeps a base-rate clamp at `C_clip` after its downsample
+are fixed in the M3 milestone plan with recorded measurements. Origin
+bug of the above-zero ruling: the retired −0.1 dBFS ceiling sat below the
+default 0 dBFS Limiter Ceiling, so with the Clipper ON the Limiter saw
+nothing above its threshold and stayed idle while the Clipper alone set
+the output ceiling; the next MR (M3 Clipper) sets the new ceiling. All other
+non-product technical choices are fixed above; implementation
+measurement constants (guard dB, filter/alias evidence) are verification
+gates in M3/M4 with the initial values stated in §3.4 and §3.5, and
+guard values only move in the safe direction (more margin) unless the
+owner rules otherwise. Owner freeze of this TS closes stage 2; stage 3
+implementation starts only on explicit owner "go".

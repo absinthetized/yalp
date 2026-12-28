@@ -13,7 +13,7 @@ first one, will be `tryhard-vX.Y.Z`.
 | M0 | untagged | plugin scaffold, identity, parameter/state plumbing, mono/stereo buses, bit-exact host bypass |
 | M1 | untagged | core chain + Peak limiter (Global Gain, Side Trim, Peak limiter, 20 ms smoothing, latency); first multiarch checkpoint (Linux arm64 + x64) |
 | M2 | untagged | Waveshaper (base-rate integration, stability matrix, `waveshaper.md`) |
-| M3 | untagged | Clipper (sine knee, ceiling, base-rate integration, clip duty/depth detectors) |
+| M3 | untagged | Clipper (sine knee, new above-0 dBFS fixed ceiling from the clipper-ceiling bug ruling, ringing guard, base-rate integration, clip duty/depth detectors) |
 | M4 | untagged | True Peak + 4× oversampling (shared polyphase resampler, topology transitions, latency matrix, guard values finalized) |
 | M5 | first tag (owner cut) | 780×340 panel, meters, host matrix, full FR contract — first user-usable release |
 

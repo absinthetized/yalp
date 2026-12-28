@@ -1197,7 +1197,11 @@ One owner-deferred technical item: the Clipper's exact fixed ceiling
 above 0 dBFS (the above-zero direction is ruled), its knee constants,
 the ringing guard margin `kClipGuardDb`, and whether the Peak-mode
 Clipper path keeps a base-rate clamp at `C_clip` after its downsample
-are fixed in the M3 milestone plan with recorded measurements. All other
+are fixed in the M3 milestone plan with recorded measurements. Origin
+bug of the above-zero ruling: the retired −0.1 dBFS ceiling sat below the
+default 0 dBFS Limiter Ceiling, so with the Clipper ON the Limiter saw
+nothing above its threshold and stayed idle while the Clipper alone set
+the output ceiling; the next MR (M3 Clipper) sets the new ceiling. All other
 non-product technical choices are fixed above; implementation
 measurement constants (guard dB, filter/alias evidence) are verification
 gates in M3/M4 with the initial values stated in §3.4 and §3.5, and

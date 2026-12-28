@@ -3,13 +3,16 @@
 > **Audience: AI/owner process material** — milestone plan and checkpoint
 > ledger. Humans: start at the docs map.
 >
-> v1.1 — 2026-12-28. Branch **`tryhard-m1`**, base **`main@6ad9906`**
+> v1.2 — 2026-12-28. Branch **`tryhard-m1`**, base **`main@6ad9906`**
 > (merged `TryHard_TS-v0.1.md` with the M1 multiarch ruling). Owner
 > rulings after v1: limiter attack is linear-in-dB preview ramps landing
 > exactly at the lookahead deadline (no ease); limiter gains a
 > non-automatable four-position Character release selector with a
-> dB-domain release curve. TS §3.6, FR-18/FR-21/FR-24 and this plan carry
-> the amended contract (docs-only C1b). Commit policy per `AGENTS.md`:
+> dB-domain release curve; Waveshaper enable checkbox removed (Steepness
+> 0 % is exact identity; Clipper keeps its checkbox as its only control),
+> so the parameter table stays ten IDs — `ws_enable` out, `lim_character`
+> in. TS §3.6, FR-18/FR-21/FR-24, FR-9..FR-31, TS §5 and this plan carry
+> the amended contract (docs-only C1b/C1c). Commit policy per `AGENTS.md`:
 > plan approved by the owner before coding; source commits keep the
 > per-commit eyeball gate; docs-only commits may land directly;
 > red/green per rule 8.
@@ -20,8 +23,8 @@ Put the first real signal path inside TryHard: **Global Gain → Side Trim →
 Peak limiter → final clamp**, with 20 ms parameter smoothing, the 1.5 ms
 lookahead latency reported to the host, and the limiter gain-reduction /
 output-peak meter detector internals behind lock-free atomics. True Peak
-mode persists but processes as Peak until M4; Waveshaper and Clipper
-parameters persist but no stage exists until M2/M3.
+mode persists but processes as Peak until M4; Steepness and Clipper
+enable parameters persist but no stage exists until M2/M3.
 
 ### Exit criteria (TS §8 M1, mapped to FR)
 
@@ -76,11 +79,11 @@ Deliverables (paths under `plugins/tryhard/` unless noted):
 | `src/dsp/limiter.{h,cpp}` | `PeakLimiter`: input/delay ring `L+1`, required-reduction ring `L+1`, linear-in-dB preview ramps, dB-domain release segment with Character `p`, ceiling-change window recompute, stereo link, output multiply |
 | `src/dsp/meters.{h,cpp}` | `GainReductionMeter`, `OutputPeakMeter`, `MeterBank` (detector states + atomic slots + reset flag) |
 | `src/dsp/chain.{h,cpp}` | `Chain`: fixed M1 chain Global Gain → Side Trim → Peak limiter → final clamp, block splitting, parameter snapshot (including `lim_character`), meter updates, latency `L` |
-| `src/plugin/parameters.cpp` | Add `lim_character` choice between `lim_release` and `lim_link` (TS §5 order, labels, default Smooth, non-automatable) |
+| `src/plugin/parameters.cpp` | Remove `ws_enable` (Steepness 0 % is identity; Clipper keeps `clip_enable`) and add `lim_character` choice between `lim_release` and `lim_link` (TS §5 order, labels, default Smooth, non-automatable) |
 | `src/plugin/TryHardProcessor.{h,cpp}` | Reads APVTS atomics per block (including `lim_character`), drives `Chain`, splits oversized blocks, resets/snaps on prepare and state load, reports latency, updates `isMonoBus`, exposes lock-free meter accessors/reset for tests and the M5 editor |
 | `CMakeLists.txt` | Add `src/dsp/*.cpp` to `TryHard` and `tryhard_tests` as stages land; add M1 test sources; new ctest entries `tryhard.smoother`, `tryhard.gain`, `tryhard.limiter`, `tryhard.chain`, `tryhard.meters`, `tryhard.wiring`; keep existing ctest entries |
 | `tests/dsp/smoother_test.cpp`, `gain_stage_test.cpp`, `limiter_test.cpp`, `chain_test.cpp`, `meters_test.cpp` | Catch2 JUCE-free M1 assertions (below) |
-| `tests/plugin/plumbing_test.cpp` | M0 parameter/state assertions updated from ten to eleven parameters with `lim_character` |
+| `tests/plugin/plumbing_test.cpp` | M0 parameter/state assertions updated to ten parameters: `ws_enable` removed, `lim_character` added |
 | `tests/plugin/dsp_wiring_test.cpp` | JUCE-linked processor wiring assertions (below) |
 | `doc/human/code-tour.md`, `doc/ai/README.md`, `doc/ai/m1-plan.md` | Snapshot file map / entry-point chain update (C8); ledger index row |
 
@@ -88,8 +91,8 @@ Explicit non-goals of M1:
 
 - No Waveshaper (M2), no Clipper (M3), no 4× resampler, no True Peak
   processing, no guard constants, no topology-transition state machine or
-  fade-swap-fade, no 30 Hz latency publish timer (M4). `ws_enable`,
-  `ws_steepness`, `clip_enable` persist and have no audio effect in M1;
+  fade-swap-fade, no 30 Hz latency publish timer (M4). `ws_steepness`
+  and `clip_enable` persist and have no audio effect in M1;
   `lim_mode = True Peak` persists and runs the Peak path; `getLatencySamples`
   is `L` for every mode/enable state in M1 (M4 installs the `64 + L`
   matrix and topology transitions).
@@ -155,7 +158,7 @@ Explicit non-goals of M1:
   while `C_lim` is the float-rounded linear ceiling of the block's
   snapshot. The block start consumes the hold-reset flag and clears the
   hold when `lim_mode` differs from the previous block. Latency is `L`.
-  `ws_enable` / `clip_enable` are not passed to the DSP in M1 (the
+  `ws_steepness` / `clip_enable` are not passed to the DSP in M1 (the
   final clamp is `C_lim`; the Clipper ceiling is fixed above 0 dBFS, so
   it never tightens the final clamp).
 - **`MeterBank`** — detector state + `std::atomic<float>` slots
@@ -343,14 +346,15 @@ claimed, tolerance `1e-5` / 0.1 dB where numeric.
 
 1. Latency: after `setBusesLayout` (mono/stereo) and `prepareToPlay` at
    44.1/48/96/192 kHz, `processor.getLatencySamples() ==
-   max(1, lround(0.0015*fs))` for Peak and True Peak, ws/clip on/off
-   (M1 intermediate formula: always `L`).
+   max(1, lround(0.0015*fs))` for Peak and True Peak, `clip_enable`
+   on/off and `ws_steepness` 0/100 (M1 intermediate formula: always `L`).
 2. `processBlock` runs Global Gain, Side Trim and limiter: +6 dB scales a
    below-ceiling sine by 2 within tolerance (latency-aligned); ceiling
    −3 dBFS holds on an over-ceiling signal; default settings pass a
    below-ceiling signal delayed by `L` bit-exact; True Peak selection
-   produces output bit-identical to Peak (M1 interim); `ws_enable` /
-   `clip_enable` toggles leave audio bit-identical in M1 (no stage yet);
+   produces output bit-identical to Peak (M1 interim); `clip_enable`
+   toggles and `ws_steepness` changes leave audio bit-identical in M1 (no
+   stage yet);
    `lim_character` reaches the limiter: same peak/DC input with Calm
    recovers more slowly just after the peak than Aggressive (release
    geometry visible in output).
@@ -381,12 +385,16 @@ claimed, tolerance `1e-5` / 0.1 dB where numeric.
    leaves DSP state reset only on accepted blobs.
 
 **Updated M0 parameter/state assertions (`tests/plugin/plumbing_test.cpp`,
-C4 RED):** the parameter table grows from ten to eleven IDs in TS §5
-order, with `lim_character` after `lim_release`: name `Character`,
-choices `Aggressive`, `Quick`, `Smooth`, `Calm`, default index 2
-(`Smooth`, raw 2.0), non-automatable; state version 1 round-trip carries
-eleven `PARAM` children including `lim_character`. All other M0
-parameter/state assertions unchanged.
+C4 RED):** the parameter table keeps ten IDs in TS §5 order: `ws_enable`
+is removed (owner ruling: Steepness 0 % is exact identity; Clipper keeps
+its checkbox) and `lim_character` is added after `lim_release`. Order:
+`global_gain`, `side_trim`, `ws_steepness`, `clip_enable`, `lim_mode`,
+`lim_ceiling`, `lim_release`, `lim_character`, `lim_link`, `zoom`. Name
+`Character`, choices `Aggressive`, `Quick`, `Smooth`, `Calm`, default
+index 2 (`Smooth`, raw 2.0), non-automatable; state version 1 round-trip
+carries ten `PARAM` children including `lim_character` and no
+`ws_enable`. All other M0 parameter/state assertions are updated for the
+removed ID.
 
 **Retired M0 scaffold assertion:** `tests/plugin/buses_bypass_test.cpp`
 currently has `M0 pass-through: processBlock leaves samples untouched`.
@@ -408,10 +416,12 @@ Meter detector internals are tested; UI drawing/scale clamping is M5.
 |---|---|---|---|
 | C1 | `docs: TryHard M1 implementation plan` | this file only (docs-only) | owner approves before any source edit |
 | C1b | `docs: TryHard M1 limiter attack and Character amendment` | `doc/ai/decisions.md` owner rulings; `TryHard_FR.md` FR-11/18/21/24 + summary; `TryHard_TS-v0.1.md` §3.6/§3.7/§5/§6/§7/§8/§9/§10; this plan (docs-only) | snapshot hygiene scan over FR diff (no history markers); no source touched |
+| C1b2 | `docs: TryHard Clipper ceiling above 0 dBFS ruling` | `doc/ai/decisions.md` ruling row; FR-17/FR-25/§11; TS §3.4/§3.5/§9/§10.3; final-clamp note in this plan (docs-only) | snapshot scan clean; no source touched |
+| C1c | `docs: TryHard Waveshaper toggle removal amendment` | `doc/ai/decisions.md` ruling row; `TryHard_FR.md` §1, FR-9/10/11/15/20/21/23/31, summary table; `TryHard_TS-v0.1.md` header, §3.1/3.3/3.4/3.5/3.7/3.8/§5/§6.3/§7/§8/§9/§10; this plan v1.2 (docs-only) | snapshot scan clean; no source touched |
 | C2 | `tryhard: RED — M1 smoother and gain-stage tests, compiling stubs` | `tests/dsp/smoother_test.cpp`, `gain_stage_test.cpp`; stubs `src/dsp/constants.h`, `smoother.h`, `gain_stage.{h,cpp}`; CMake test source/ctest entries `tryhard.smoother`, `tryhard.gain`; SPDX headers | build succeeds; `tryhard.smoother` and `tryhard.gain` fail as expected (failing summary quoted in commit message); existing tests stay green |
 | C3 | `tryhard: GREEN — 20 ms smoothers, Global Gain and Side Trim` | real `smoother.h`, `gain_stage.{h,cpp}`; CMake adds `gain_stage.cpp` to targets | same tests pass; `scripts/check-all.sh --plugin tryhard` ALL GREEN both presets; ctest entries `tryhard.smoother`, `tryhard.gain` pass |
-| C4 | `tryhard: RED — M1 Peak limiter tests and parameter table update, compiling stub` | `tests/dsp/limiter_test.cpp`; stub `src/dsp/limiter.{h,cpp}`; `tests/plugin/plumbing_test.cpp` updated to eleven parameters incl. `lim_character`; CMake ctest `tryhard.limiter` and stub source in `tryhard_tests`; SPDX headers | build succeeds; `tryhard.limiter`, `tryhard.parameters`, `tryhard.state` fail as expected (summary quoted); other tests green |
-| C5 | `tryhard: GREEN — Peak limiter with preview attack, Character release, link and ceiling` | real `limiter.{h,cpp}`; `src/plugin/parameters.cpp` adds `lim_character`; CMake source in targets | `tryhard.limiter`, `tryhard.parameters`, `tryhard.state` pass; lane green both presets |
+| C4 | `tryhard: RED — M1 Peak limiter tests and parameter table update, compiling stub` | `tests/dsp/limiter_test.cpp`; stub `src/dsp/limiter.{h,cpp}`; `tests/plugin/plumbing_test.cpp` updated to ten parameters (`ws_enable` removed, `lim_character` added); CMake ctest `tryhard.limiter` and stub source in `tryhard_tests`; SPDX headers | build succeeds; `tryhard.limiter`, `tryhard.parameters`, `tryhard.state` fail as expected (summary quoted); other tests green |
+| C5 | `tryhard: GREEN — Peak limiter with preview attack, Character release, link and ceiling` | real `limiter.{h,cpp}`; `src/plugin/parameters.cpp` removes `ws_enable` and adds `lim_character`; CMake source in targets | `tryhard.limiter`, `tryhard.parameters`, `tryhard.state` pass; lane green both presets |
 | C6 | `tryhard: RED — M1 chain, meter and processor wiring tests, compiling stubs` | `tests/dsp/chain_test.cpp`, `meters_test.cpp`, `tests/plugin/dsp_wiring_test.cpp`; stubs `chain.{h,cpp}`, `meters.{h,cpp}`; processor accessor stubs (`isMonoBus`, meter getters/reset); remove obsolete M0 pass-through case; CMake sources/ctest `tryhard.chain`, `tryhard.meters`, `tryhard.wiring`; SPDX headers | build succeeds; `tryhard.chain`, `tryhard.meters`, `tryhard.wiring` fail as expected (summary quoted); M0 tests still green |
 | C7 | `tryhard: GREEN — chain, meter detectors, processor DSP wiring, latency` | real `chain.{h,cpp}`, `meters.{h,cpp}`, `TryHardProcessor.{h,cpp}` wiring (`prepareToPlay`, `processBlock`, latency, snapshot/reset incl. `lim_character`, atomics); CMake sources in `TryHard` and `tryhard_tests` | `scripts/check-all.sh --plugin tryhard` ALL GREEN (macos + macos-sanitize); all `tryhard.*` ctest entries pass including old M0 ones |
 | C8 | `docs: TryHard M1 docs — code tour and ledger map` | `doc/human/code-tour.md` file map/entry-point chain for the DSP chain; `doc/ai/README.md` adds `m1-plan.md`; snapshot hygiene scan over human-doc diff | `scripts/check-version.sh tryhard` OK (untagged, changelog none); `scripts/check-all.sh --plugin tryhard` still ALL GREEN; diff scanned for history markers |

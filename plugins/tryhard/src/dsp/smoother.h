@@ -3,14 +3,17 @@
 //
 // smoother.h — header-only per-sample one-pole smoother (TS §5, FR-21).
 //
-// RED stub for M1 C2: the API is fixed by the owner-reviewed assertions,
-// but the glide law and snap are not implemented yet (GREEN lands the real
-// recursion). `next()` jumps straight to the target, so every law/bounds
-// assertion in tests/dsp/smoother_test.cpp fails as expected.
+// Recursion per sample: y[n] = target + (y[n-1] - target) * a, where
+// a = exp(-1 / (timeMs * 0.001 * sampleRate)). When the new value is
+// within snapEps of the target, the smoother stores and returns the exact
+// target, so neutral settings land bit-exact (1.0 for gain-like values,
+// 0.0 for reductions).
 
 #pragma once
 
 #include "constants.h"
+
+#include <cmath>
 
 namespace tryhard::dsp
 {
@@ -52,11 +55,11 @@ inline void OnePoleSmoother::prepare (double sampleRate,
                                       double timeMs,
                                       double snapEps) noexcept
 {
-    // RED stub: ignore the derived time constant; remember the epsilon.
-    (void) sampleRate;
-    (void) timeMs;
-    coefficient_ = 0.0;
+    const double samples = timeMs * 0.001 * sampleRate;
+    coefficient_ = (samples > 0.0) ? std::exp (-1.0 / samples) : 0.0;
     snapEps_ = snapEps;
+    // Prepare/load reset: the target stays, the audible state starts there.
+    current_ = target_;
 }
 
 inline void OnePoleSmoother::snapTo (double value) noexcept
@@ -72,10 +75,14 @@ inline void OnePoleSmoother::setTarget (double value) noexcept
 
 inline double OnePoleSmoother::next() noexcept
 {
-    // RED stub: no one-pole recursion — jump to the target in one sample.
-    (void) coefficient_;
-    (void) snapEps_;
-    current_ = target_;
+    if (current_ == target_)
+        return current_;
+
+    const double nextValue = target_ + (current_ - target_) * coefficient_;
+    if (std::abs (nextValue - target_) <= snapEps_)
+        current_ = target_;
+    else
+        current_ = nextValue;
     return current_;
 }
 }

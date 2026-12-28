@@ -1,13 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 yalp authors
 //
-// GainStage RED stub for M1 C2: compiles and links, passes audio through
-// untouched, but implements none of the Global Gain, Side Trim or
-// smoothing contract (C3 GREEN replaces this file's bodies).
+// GainStage: Global Gain then Side Trim, both 20 ms smoothed (TS §3.2,
+// FR-12..FR-14). The side smoother advances even on a mono bus so that a
+// later switch to stereo starts from the tracked trim value; the M/S
+// matrix itself is never applied to mono.
 
 #include "gain_stage.h"
 
 #include "constants.h"
+
+#include <cmath>
 
 namespace tryhard::dsp
 {
@@ -15,14 +18,16 @@ void GainStage::prepare (double sampleRate) noexcept
 {
     gain_.prepare (sampleRate, kSmoothingMs, kGainSnapEps);
     side_.prepare (sampleRate, kSmoothingMs, kGainSnapEps);
+    // A fresh prepare starts neutral (0 dB / 0 dB); reset(snapshot) in the
+    // chain then snaps to the session's targets.
     gain_.snapTo (1.0);
     side_.snapTo (1.0);
 }
 
 void GainStage::setTargets (double globalGainDb, double sideTrimDb) noexcept
 {
-    (void) globalGainDb;
-    (void) sideTrimDb;
+    gain_.setTarget (std::pow (10.0, globalGainDb / 20.0));
+    side_.setTarget (std::pow (10.0, sideTrimDb / 20.0));
 }
 
 void GainStage::reset() noexcept
@@ -35,9 +40,52 @@ void GainStage::process (float* const* channels,
                          int numChannels,
                          int numSamples) noexcept
 {
-    // RED stub: identity pass-through (nothing to do in place).
-    (void) channels;
-    (void) numChannels;
-    (void) numSamples;
+    if (channels == nullptr || numChannels <= 0 || numSamples <= 0)
+        return;
+
+    if (numChannels == 1)
+    {
+        float* channel = channels[0];
+        for (int i = 0; i < numSamples; ++i)
+        {
+            const double g = gain_.next();
+            // The side smoother keeps tracking its target on mono; the
+            // matrix is never applied (FR-13).
+            (void) side_.next();
+
+            if (g != 1.0)
+                channel[i] = static_cast<float> (
+                    static_cast<double> (channel[i]) * g);
+        }
+        return;
+    }
+
+    float* left = channels[0];
+    float* right = channels[1];
+    for (int i = 0; i < numSamples; ++i)
+    {
+        const double g = gain_.next();
+        const double k = side_.next();
+
+        if (g == 1.0 && k == 1.0)
+            continue; // neutral: leave both samples bit-exact
+
+        const double scaledL = static_cast<double> (left[i]) * g;
+        const double scaledR = static_cast<double> (right[i]) * g;
+
+        if (k == 1.0)
+        {
+            left[i] = static_cast<float> (scaledL);
+            right[i] = static_cast<float> (scaledR);
+            continue;
+        }
+
+        // Stereo M/S matrix, double arithmetic: M=(L+R)/2, S=(L-R)/2,
+        // L'=M+k*S, R'=M-k*S with k = 10^(sideTrimDb/20).
+        const double mid = (scaledL + scaledR) * 0.5;
+        const double side = (scaledL - scaledR) * 0.5;
+        left[i] = static_cast<float> (mid + k * side);
+        right[i] = static_cast<float> (mid - k * side);
+    }
 }
 }

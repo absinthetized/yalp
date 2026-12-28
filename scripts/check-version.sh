@@ -6,7 +6,8 @@
 #      single source of truth (JUCE derives JucePlugin_VersionString +
 #      bundle metadata from it, so the GUI/binary follow automatically);
 #   2. plugins/<plugin>/CHANGELOG.md    top "## vX.Y.Z" heading ← the
-#      release section;
+#      release section (optional before the plugin's first tag; a
+#      tagged HEAD without the file is an ERROR);
 #   3. the git tag on HEAD, when there is one                    ← the owner's cut.
 #
 # Plugin scope: tags are per plugin (`makegain-v0.3.1`). An optional
@@ -70,10 +71,14 @@ check_plugin() {
         return 1
     fi
 
-    # 2. Top CHANGELOG section heading ("## v0.2.1").
-    local changelog_ver
-    changelog_ver=$(grep -m1 -oE '^## v[0-9]+\.[0-9]+\.[0-9]+' "${plugin_dir}/CHANGELOG.md" \
-                    | sed 's/^## v//' || true)
+    # 2. Top CHANGELOG section heading ("## v0.2.1"). Absent until a
+    #    plugin's first tag (release-model.md §CHANGELOG); only read it
+    #    when it exists so an untagged plugin does not trip grep.
+    local changelog_ver=""
+    if [ -f "${plugin_dir}/CHANGELOG.md" ]; then
+        changelog_ver=$(grep -m1 -oE '^## v[0-9]+\.[0-9]+\.[0-9]+' "${plugin_dir}/CHANGELOG.md" \
+                        | sed 's/^## v//' || true)
+    fi
 
     # 3. Tag state — per-plugin prefix. `git tag --points-at HEAD`
     #    succeeds with an empty list when HEAD is untagged.
@@ -106,7 +111,10 @@ check_plugin() {
             echo "VERSION GATE [${plugin}]: FAIL — tag ${head_tag} but CMakeLists says ${cmake_ver}"
             fail=1
         fi
-        if [ -n "${changelog_ver}" ] && [ "${changelog_ver}" != "${head_ver}" ]; then
+        if [ ! -f "${plugin_dir}/CHANGELOG.md" ]; then
+            echo "VERSION GATE [${plugin}]: FAIL — tag ${head_tag} but ${plugin_dir}/CHANGELOG.md is missing"
+            fail=1
+        elif [ -n "${changelog_ver}" ] && [ "${changelog_ver}" != "${head_ver}" ]; then
             echo "VERSION GATE [${plugin}]: FAIL — tag ${head_tag} but CHANGELOG top section is v${changelog_ver}"
             fail=1
         fi
@@ -116,7 +124,7 @@ check_plugin() {
         if [ -n "${changelog_ver}" ] && [ "${changelog_ver}" != "${cmake_ver}" ]; then
             echo "VERSION GATE [${plugin}]: WARN — CMake ${cmake_ver} but CHANGELOG top section is v${changelog_ver} (bump pending?)"
         fi
-        echo "VERSION GATE [${plugin}]: OK — cmake ${cmake_ver}, changelog v${changelog_ver:-?}, untagged${last_ver:+ (last tag ${last_tag})}"
+        echo "VERSION GATE [${plugin}]: OK — cmake ${cmake_ver}, changelog ${changelog_ver:+v}${changelog_ver:-none}, untagged${last_ver:+ (last tag ${last_tag})}"
     fi
 
     return "${fail}"

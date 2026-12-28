@@ -78,7 +78,6 @@ juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout()
     addFloat (layout, "side_trim", "Side Trim",
               juce::NormalisableRange<float> (-3.0f, 3.0f, 0.01f),
               0.0f, "dB", true);
-    addBool (layout, "ws_enable", "Waveshaper", false);
     addFloat (layout, "ws_steepness", "Steepness",
               juce::NormalisableRange<float> (0.0f, 100.0f, 0.1f),
               0.0f, "%", true);
@@ -96,6 +95,11 @@ juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout()
     releaseRange.setSkewForCentre (100.0f);
     addFloat (layout, "lim_release", "Release", releaseRange,
               100.0f, "ms", false);
+
+    // Character is a discrete four-position release geometry selector
+    // (FR-18); non-automatable like lim_mode (FR-21).
+    addChoice (layout, "lim_character", "Character",
+               { "Aggressive", "Quick", "Smooth", "Calm" }, 2);
 
     addFloat (layout, "lim_link", "Link",
               juce::NormalisableRange<float> (0.0f, 100.0f, 0.1f),

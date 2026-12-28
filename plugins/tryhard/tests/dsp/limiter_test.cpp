@@ -706,7 +706,7 @@ TEST_CASE ("limiter: Release-time change mid-release follows the anchored smooth
     // Before the change the old constant value holds.
     auto expectedReductionAt = [&] (int index)
     {
-        if (index <= changeAt)
+        if (index < changeAt)
         {
             const int t = index - releaseStart;
             return anchorD0

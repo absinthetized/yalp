@@ -64,6 +64,8 @@ juce_add_plugin(TryHard
 target_sources(TryHard PRIVATE
   src/dsp/gain_stage.cpp
   src/dsp/gain_stage.h
+  src/dsp/limiter.cpp
+  src/dsp/limiter.h
   src/dsp/smoother.h
   src/plugin/TryHardProcessor.cpp
   src/plugin/TryHardProcessor.h

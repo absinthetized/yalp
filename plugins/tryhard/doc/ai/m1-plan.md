@@ -41,7 +41,9 @@ enable parameters persist but no stage exists until M2/M3.
   attack ramps landing exactly at the deadline (`A[n] = max_m (m/L) *
   R[n-m]`, ceiling by construction); dB-domain release
   `D_rel(t) = D0 * exp(-(t/(R_s*fr))^p)` with Release 10–1000 ms as the
-  63.2 % dB recovery time and 20 ms Release-time smoothing; Character
+  63.2 % dB recovery time and 20 ms Release-time smoothing applied to
+  `R_s` inside that anchored formula (a Release change mid-release
+  recomputes from the same anchor); Character
   selector Aggressive/Quick/Smooth/Calm (`p = 1.0/1.25/1.5/2.0`, default
   Smooth, non-automatable; change mid-release restarts from current
   reduction); Link 0–100 % (worst-case linear gain + dB blend) smoothed
@@ -136,7 +138,11 @@ Explicit non-goals of M1:
   into the `R` ring; `A = max over m = 0..L of (m/L) * R[n-m]`;
   `R_emerging = R[n-L]`; if `A >= D_prev` → `D = A`,
   `releaseActive = false`; else start/continue release segment with
-  `D_rel = D0 * exp(-((t / (R_s * sampleRate))^p))`, `t = n - n_start`;
+  `D_rel = D0 * exp(-((t / (R_s * sampleRate))^p))`, `t = n - n_start`,
+  `R_s` being the smoothed value for this sample (anchor and `t` stay
+  fixed across a Release change; raising Release can raise `D_rel`
+  toward `D0` over the 20 ms glide — accepted, Release is a setup
+  control, and `D >= A` still bounds the output);
   if `A >= D_rel` → `D = A`, `releaseActive = false`, else `D = D_rel`;
   snap `D < 1e-6` dB to `0.0` and `releaseActive = false`;
   `g_safe = D == 0 ? 1.0 : 10^(-D/20)` (double). Stereo link after both
@@ -270,11 +276,13 @@ claimed, tolerance `1e-5` / 0.1 dB where numeric.
    after the peak output sample (`n0` still at `D = R`, no decay during
    attack).
 6. Release-time smoothing: changing `R` from 10 ms to 1000 ms mid-release
-   feeds a 20 ms one-pole smoothed `R_s`: first sample after the change
-   has no value/slope step (delta close to old slope), the change spreads
-   over several 20 ms time constants, and after them the release follows
-   the new time constant; ceiling still holds; reduction stays monotone
-   decreasing.
+   feeds a 20 ms one-pole smoothed `R_s` into the anchored formula:
+   measured reduction matches a reference implementation of the
+   documented rule (`D = D0 * exp(-(t/(R_s[n]*fs))^p)` with original
+   `D0`/`n_start` and the 20 ms one-pole `R_s`) within `1e-4` dB across
+   the transition and after the new time constant settles; the upward
+   bounce as `R_s` rises is accepted behavior, not clamped away; ceiling
+   holds throughout.
 7. Character change mid-release: switching e.g. Aggressive → Calm while
    a release segment is active restarts the segment from the current
    reduction: the change sample has the same reduction as the previous

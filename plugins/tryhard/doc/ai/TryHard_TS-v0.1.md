@@ -616,7 +616,12 @@ and Character are the only time controls.
   `D_rel(t) = D0 * exp(-(t / (R_s * fr))^p)`; at `t = R_s * fr` the
   reduction is `D0 * e^-1` (63.2 % recovered in dB). Changing Character
   mid-release restarts the release segment from the current reduction
-  (value continuous, no step).
+  (value continuous, no step). Changing Release mid-release keeps the
+  anchor `D0` and elapsed count `t` and feeds only the smoothed `R_s[n]`
+  into the formula (no re-anchor, no phase accumulation): raising
+  Release can raise `D_rel` back toward `D0` while `R_s` glides.
+  Accepted (Release is a setup control, not moved during playback);
+  ceiling safety is unaffected because `D_ch[n] >= A_ch[n]` always.
 - Link `ℓ ∈ [0, 1]` (0–100 %, default 100 %), smoothed 20 ms at the
   limiter processing rate.
 - Processing rate `fr`: base rate in Peak mode; 4× base rate in True Peak

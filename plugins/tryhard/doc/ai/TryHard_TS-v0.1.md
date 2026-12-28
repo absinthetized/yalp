@@ -4,7 +4,8 @@
 > milestone roadmap. Humans: start at the docs map.
 >
 > Version: v0.1 — 2026-12-27; amended 2026-12-28 (Clipper milestone,
-> untagged development, multiarch timing).
+> untagged development, multiarch timing; limiter linear-dB preview
+> attack ramps and release Character selector).
 > Source of truth: [../human/TryHard_FR.md](../human/TryHard_FR.md) (the
 > contract). Owner rulings live in [doc/ai/decisions.md](../../../../doc/ai/decisions.md);
 > this document holds the implementation decisions that resolve FR §11.
@@ -153,7 +154,7 @@ as inspiration/reference in the repository `README.md`.
   to none at ≥176.4 kHz), stereo link blended in linear gain (at 100 %
   both channels take the lower linear gain = greater reduction).
   Confirms our link semantics; architecture is different from our
-  sliding-min/envelope limiter and depends on LSP's own DSP/math stack,
+  preview-envelope limiter and depends on LSP's own DSP/math stack,
   so not a drop-in. Decision: keep our own limiter (§3.6); retain fixed
   4× / 64-sample latency rather than LSP's rate-aware factor; no code
   imported.
@@ -555,76 +556,130 @@ never cascaded resamplers.
 
 ### 3.6 Limiter (FR-18, FR-19, FR-26)
 
-Always in the path; ceiling is threshold. No attack or auto-release user
-control; Release is the only time control.
+Always in the path; ceiling is threshold. No attack user control; Release
+and Character are the only time controls.
 
 #### Parameters and domain
 
 - Ceiling `C_dB ∈ [-3, 0]` dBFS, default 0; `C_lim = 10^(C_dB/20)`.
-  Ceiling is used immediately (no smoothing lag that would allow the old,
-  higher ceiling to be exceeded); gain smoothing handles the audio
-  transition.
-- Release `R ∈ [10, 1000]` ms log, default 100 ms; `R` is a **one-pole
-  time constant**: after a peak falls below the ceiling, gain reduction
-  recovers 63.2 % of the way toward unity in `R` ms. Release coefficient
-  changes are smoothed 20 ms to avoid audible slope jumps.
+  Ceiling is used immediately: the stored required reductions in the
+  lookahead window are recomputed with the current `C_work` so the new
+  ceiling holds at the emerging sample synchronously. Ceiling is not
+  audio-smoothed; an abrupt ceiling drop can cause an immediate gain
+  step, and the final clamp still enforces the ceiling.
+- Release `R ∈ [10, 1000]` ms log, default 100 ms; `R_s = R / 1000`
+  seconds. `R` is the **gain-reduction recovery time constant in dB**:
+  after a peak leaves the lookahead window, the remaining reduction
+  decays to 63.2 % of its starting dB value after `R` ms, for every
+  Character. Release time is smoothed 20 ms (one-pole per sample on
+  `R_s`, snapped on prepare/load).
+- Character: four-position discrete release-geometry choice, default
+  **Smooth**, non-automatable:
+
+  | Choice | `p` | Curve character |
+  |---|---|---|
+  | Aggressive | 1.0 | classic exponential dB release; fastest initial return |
+  | Quick | 1.25 | slightly slower onset, faster settle |
+  | Smooth | 1.5 | gentle onset, decisive settle |
+  | Calm | 2.0 | slowest onset, fastest settle after `R` |
+
+  Release recovery from anchor reduction `D0` (dB) over `t` samples is
+  `D_rel(t) = D0 * exp(-(t / (R_s * fr))^p)`; at `t = R_s * fr` the
+  reduction is `D0 * e^-1` (63.2 % recovered in dB). Changing Character
+  mid-release restarts the release segment from the current reduction
+  (value continuous, no step).
 - Link `ℓ ∈ [0, 1]` (0–100 %, default 100 %), smoothed 20 ms at the
   limiter processing rate.
 - Processing rate `fr`: base rate in Peak mode; 4× base rate in True Peak
   mode. Lookahead `L_proc`: `L_base = L` in Peak; `L_proc = 4*L` in True
   Peak (same 1.5 ms).
 
-#### Required gain, lookahead and envelope
+#### Required reduction, lookahead and envelope
 
-For each processing sample `n` per channel (mono: one channel):
-
-```
-r_ch[n] = min(1.0, C_work / max(|x_ch[n]|, 1e-12))
-```
-
-`C_work = C_lim` in Peak mode; `C_lim_work` (guard, §3.5) in True Peak.
-
-The audio is delayed by `L_proc` samples. At output time `k` (corresponding
-to delayed input `x[k]`), all required gains `r[k..k+L_proc]` are known.
-Maintain the sliding minimum over that future window:
+For each processing sample `n` per channel (mono: one channel), with
+`C_work = C_lim` in Peak mode and `C_lim_work` (guard, §3.5) in True Peak:
 
 ```
-m_ch[k] = min(r_ch[k], r_ch[k+1], ..., r_ch[k+L_proc])
+R_ch[n] = max(0, 20 * log10(|x_ch[n]| / C_work))     // required reduction, dB
 ```
 
-Implement the sliding minimum with a preallocated monotonic deque sized
-`L_proc+1` per channel (no allocation in `processBlock`). Then update the
-per-channel gain envelope `g_ch` with `g_prev` from the previous output
-sample:
+`R` is zero at or below the ceiling. A preallocated ring of `L_proc+1`
+required reductions per channel holds `R_ch[n-m]` for `m = 0..L_proc`
+(initialized zero). The audio is delayed by `L_proc` samples, so at
+processing sample `n` the emerging sample is `x_ch[n - L_proc]` (zero
+for `n < L_proc`) and the window `R_ch[n-m]` is known. Each sample
+contributes a **linear-in-dB preview ramp** that starts at 0 dB when it
+enters the window (`m = 0`) and reaches its required reduction at its
+deadline (`m = L_proc`):
 
 ```
-tau_attack = max(1.0, L_proc / 4.6)          // samples; ~99 % in lookahead
-tau_release = R_seconds * fr                  // samples
-
-if (m_ch[k] < g_prev)
-    g_raw = m_ch[k] + (g_prev - m_ch[k]) * exp(-1/tau_attack)   // attack
-else
-    g_raw = m_ch[k] + (g_prev - m_ch[k]) * exp(-1/tau_release)  // release
-
-if (m_ch[k] >= 1 - 1e-6 && g_raw > 1 - 1e-6)
-    g_raw = 1.0;                              // exact unity snap
-g_safe_ch = min(g_raw, r_ch[k]);              // hard per-sample ceiling safety
+A_ch[n] = max over m = 0..L_proc of (m / L_proc) * R_ch[n - m]
 ```
 
-Initial state: delay lines silent/zero, `g = 1.0`, sliding-min buffers
-filled with 1.0. Because the gain reduction starts when a peak enters the
-lookahead window, it ramps down over the 1.5 ms before the delayed peak
-emerges; `g_safe = min(g_raw, r[k])` closes any residual smoothing gap.
-While all samples in the window are below ceiling, `m = 1`, the envelope
-snaps to exactly `1.0`, and the output is the delayed sample multiplied
-by 1.0 (bit-exact pass-through in Peak base path apart from the reported
-lookahead latency). In True Peak mode the signal traverses the linear 4×
-resampler; "unchanged below ceiling" means no gain reduction (unity DC/
-passband transfer, fixed latency).
+Properties:
+
+- The `m = L_proc` term gives `A_ch[n] >= R_ch[n - L_proc]`: the preview
+  envelope already meets the emerging sample's required reduction, so
+  the ceiling holds by construction without a gain step.
+- The `m = 0` term has weight 0, so `A_ch[n] >= 0` and a new peak starts
+  its ramp from 0 dB at window entry.
+- Classic linear-in-dB attack over the lookahead: a required reduction
+  `D` is reached exactly at the deadline, with slope `D / L_proc` dB per
+  sample; no ease or C1/C2 shaping. Active ramps combine by `max`, so
+  the envelope is continuous in value; slope corners where the dominant
+  ramp switches are accepted.
+- `A` is computed from the preallocated ring in `O(L_proc)` per sample
+  per channel; no allocation in `processBlock` (no deque is needed).
+- When the ceiling changes, the stored window reductions are recomputed
+  from the stored input window with the new `C_work` before evaluating
+  `A`, so the new ceiling takes effect at the emerging sample
+  immediately.
+
+The per-channel reduction envelope `D_ch[n]` (dB, `>= A_ch[n]`) combines
+the preview with release. State: `releaseActive`, anchor `D0`, start
+sample `n_start`, Character `p`:
+
+```
+if A_ch[n] >= D_ch[n - 1]:
+    D_ch[n] = A_ch[n]                       // attack: follow preview ramp
+    releaseActive = false
+else:
+    if !releaseActive:
+        releaseActive = true
+        D0 = D_ch[n - 1]
+        n_start = n
+    t = n - n_start
+    D_rel = D0 * exp(-(t / (R_s * fr))^p)
+    if A_ch[n] >= D_rel:
+        D_ch[n] = A_ch[n]                   // preview caps; release ends
+        releaseActive = false
+    else:
+        D_ch[n] = D_rel
+
+if D_ch[n] < 1e-6:
+    D_ch[n] = 0.0                           // exact unity snap
+    releaseActive = false
+```
+
+Changing Character while a release segment is active restarts the
+segment from the current reduction (`D0 = D_ch[n - 1]`, `n_start = n`,
+new `p`), so the value is continuous. Initial state: delay lines
+silent/zero, required-reduction rings zero, reduction history zero,
+`D_ch[-1] = 0`, `releaseActive = false`. Per-channel gain is
+`g_safe_ch = 10^(-D_ch[n] / 20)`. Since
+`D_ch[n] >= A_ch[n] >= R_ch[n - L_proc]`,
+`|x[n - L_proc] * g_safe_ch| <= C_work` in exact arithmetic; the output
+multiply and final clamp keep the ceiling with rounding guard only.
+While all samples in the window are below ceiling and no release is
+active, `A = D = 0`, `g = 1.0` exactly, and the output is the delayed
+sample multiplied by 1.0 (bit-exact pass-through in the Peak base path
+apart from the reported lookahead latency). In True Peak mode the
+signal traverses the linear 4× resampler; "unchanged below ceiling"
+means no gain reduction (unity DC/passband transfer, fixed latency).
 
 #### Channel link (FR-19)
 
-For stereo, after the per-channel envelopes and safety clamp:
+For stereo, after the per-channel envelopes:
 
 ```
 g_shared = min(g_safe_L, g_safe_R)            // worst-case linear gain
@@ -640,8 +695,8 @@ g_eff_ch   = 10^(GR_eff_ch / 20)
   (the more negative `GR`, equivalently `max` reduction, never the
   smaller one); intermediate values blend in dB, exactly as ruled.
 - Safety: `GR_shared <= GR_own_ch` and `ℓ ∈ [0,1]` ⇒
-  `GR_eff_ch <= GR_own_ch` ⇒ `g_eff_ch <= g_safe_ch <= r_ch[k]`, so the
-  ceiling holds for every link value and every channel.
+  `GR_eff_ch <= GR_own_ch` ⇒ `g_eff_ch <= g_safe_ch`, so the ceiling
+  holds for every link value and every channel.
 - Mono: one channel, `g_eff = g_safe`; link has no effect.
 - Meter source: worst-channel `GR_eff` (§3.8).
 
@@ -671,7 +726,7 @@ Three topology cases:
    or true→false; Limiter Mode Peak↔True Peak): output latency changes
    and/or limiter domain changes. The chain fades the output to zero over
    5 ms, swaps to the new topology, clears the new path's transient state
-   (delay lines, sliding minima, envelopes to unity, oversampler history,
+   (delay lines, required-reduction rings, envelopes to unity, oversampler history,
    meter window; parameter values/smoothers keep tracking), publishes the
    new `desiredLatency`, then fades in over 5 ms. A mode change also
    resets the output-peak hold (FR-27). If the target changes again
@@ -682,9 +737,11 @@ Three topology cases:
   equality of stage output to its input when OFF.
 - **Limiter mode** is the modality pill; switching Peak↔True Peak always
   follows case 3.
-- **Ceiling/Release changes** while playing: ceiling takes effect
-  immediately in `r` and `C_final`; envelope smoothing/lookahead avoids
-  steps; Release coefficient is smoothed 20 ms.
+- **Ceiling/Release/Character changes** while playing: ceiling takes
+  effect immediately in the recomputed window reductions and `C_final`
+  (an abrupt ceiling drop may step the gain; the clamp always enforces
+  the ceiling); Release time is smoothed 20 ms; Character change restarts
+  the release segment from the current reduction (value continuous).
 - **Parameter smoothing** for automatable continuous controls (Global
   Gain, Side Trim, Steepness, Link): one-pole 20 ms per sample at the
   parameter's stage rate, initialized/snap-reset to the stored target on
@@ -758,7 +815,8 @@ All parameter IDs, ranges, defaults and automation flags (FR-11, FR-21):
 | `clip_enable` | bool | OFF / ON | OFF | no | `Clipper` | checkbox; default off |
 | `lim_mode` | choice | `Peak` (0), `True Peak` (1) | Peak | no | `Mode` | pill; path/latency transition §3.7 |
 | `lim_ceiling` | float | −3 … 0 | 0 | no | dBFS / `Ceiling` | step 0.01; immediate ceiling target |
-| `lim_release` | float | 10 … 1000 (log) | 100 | no | ms / `Release` | log mapping (100 ms midpoint); τ definition §3.6; coefficient smoothed 20 ms |
+| `lim_release` | float | 10 … 1000 (log) | 100 | no | ms / `Release` | log mapping (100 ms midpoint); dB recovery time constant §3.6; release time smoothed 20 ms |
+| `lim_character` | choice | `Aggressive` (0), `Quick` (1), `Smooth` (2), `Calm` (3) | Smooth (index 2) | no | `Character` | release geometry `p = 1.0/1.25/1.5/2.0`, see §3.6 |
 | `lim_link` | float | 0 … 100 | 100 | **yes** | % / `Link` | step 0.1; maps `ℓ = value/100`; 20 ms smoothing |
 | `zoom` | choice | `75%`, `100%`, `125%`, `150%`, `200%` | 100% (index 1) | no | `Zoom` | UI only; persists (FR-29) |
 
@@ -775,10 +833,12 @@ All parameter IDs, ranges, defaults and automation flags (FR-11, FR-21):
   targets and all DSP state resets, so load renders identically offline
   or realtime and across hosts on the platform.
 - **Smoothing summary:** automatable continuous controls and Release
-  coefficient use per-sample one-pole; 20 ms unless stated; exact snap at
+  time use per-sample one-pole; 20 ms unless stated; exact snap at
   targets when within `1e-7` (or `1e-6` for unity gain/link) so neutral
-  values are exact and bit-exact paths exist. Mode/enable transitions are
-  §3.7 state machines; zoom is UI-only.
+  values are exact and bit-exact paths exist. Character is a discrete
+  choice whose change restarts the release segment from current
+  reduction. Mode/enable transitions are §3.7 state machines; zoom is
+  UI-only.
 
 ## 6. UI specification (FR-23..FR-31; `doc/ai/visual-grammar.md`)
 
@@ -842,6 +902,8 @@ iteration discipline). Panel logical coordinates:
   numeric (caption `Depth dB`), no bar; both zero when untouched.
 - **Limiter:** mode pill `Peak` / `True Peak` (caption `Mode`, never
   dims); non-automatable rotaries `Ceiling` / `dBFS`, `Release` / `ms`;
+  non-automatable four-position stepped rotary `Character` (choices
+  `Aggressive`, `Quick`, `Smooth`, `Calm`, caption `Character`);
   amber-ringed rotary `Link` / `%`; gain-reduction bar hanging downward
   from top (0 at top to −10 dB at bottom, caption `GR dB`) with numeric
   exact readout; no amber ring on non-automatable controls.
@@ -940,15 +1002,27 @@ automation at rapid rate no clicks/NaN; chunk invariance.
   after clamp; no overshoot from attack/release; below-ceiling signal no
   gain reduction (unity gain exact after lookahead; Peak bit-exact
   multiply by 1.0).
-- Release: measure recovery time constant: at `R=100 ms`, 63.2 %
-  recovery at ~100 ms; `R=10` and `R=1000 ms` endpoints; monotonic
-  with R; coefficient smoothing no step; release starts after peak
-  output.
+- Attack/lookahead: linear-in-dB preview ramps `A[n] = max_m (m/L_proc)
+  * R[n-m]` land exactly on the required reduction at the deadline with
+  no gain step; `A[n] >= R[n-L_proc]` keeps the ceiling by construction;
+  gain reduction begins in the lookahead window before peak output;
+  ramp values/slopes linear in dB (no ease smoothing); slope corners at
+  dominant-ramp switches allowed; dense ceilings 0, −0.5, −1, −3 dBFS
+  with impulses, DC, sines, square, deterministic noise, ramps; output
+  finite everywhere.
+- Release/Character: dB-domain curve `D_rel(t) = D0 * exp(-(t/(R_s*fr))^p)`
+  for Character `p = 1.0/1.25/1.5/2.0` (Aggressive/Quick/Smooth/Calm,
+  default Smooth); at `t = R` ms every choice recovers 63.2 % of the dB
+  reduction; shape ordering (slower onset for larger `p`); `R=10` and
+  `R=1000 ms` endpoints; monotonic in `R`; release-time smoothing 20 ms
+  (no slope step on change); release starts after peak output; Character
+  change mid-release restarts the segment from current reduction with no
+  value step; snap to exact 0 dB below `1e-6` dB resumes bit-exact
+  unity.
 - Lookahead/latency: impulse at output after exactly `L` (Peak base) or
-  `64+L` (True Peak / Peak nonlinear) base samples; lookahead warning
-  gain reduction begins before peak; no output before latency; reported
-  `getLatencySamples` matches formula for every mode/active state and
-  sample rate.
+  `64+L` (True Peak / Peak nonlinear) base samples; no output before
+  latency; reported `getLatencySamples` matches formula for every
+  mode/active state and sample rate.
 - Link: `ℓ=0` channels independent (gain differences preserved when one
   channel peaks); `ℓ=1` both channels same gain = min; `ℓ=0.5` matches
   `GR_own + 0.5*(GR_shared-GR_own)` tolerance; ceiling holds at every
@@ -964,9 +1038,10 @@ automation at rapid rate no clicks/NaN; chunk invariance.
   discontinuity), topology fade-swap-fade no click, latency atomic
   updates, meter hold reset on mode switch; rapid toggle stress no
   NaN/Inf/leak/double-free (sanitizer).
-- Smoothing/state: state version round-trip includes all ten parameters
-  (incl. zoom), defaults FR-11, unknown version ignored; smoothers snap
-  on prepare/load; offline == realtime chunks.
+- Smoothing/state: state version round-trip includes all eleven
+  parameters (incl. `lim_character` and zoom), defaults FR-11, unknown
+  version ignored; smoothers snap on prepare/load; offline == realtime
+  chunks.
 
 **Meters (M2/M3/M5):** duty window 300 ms exact fraction/count; clears to
 zero; depth formula/clamp/smoothing zero when untouched; GR worst-channel
@@ -1005,7 +1080,7 @@ multiarch run is a milestone-exit checkpoint.
 | Milestone | Goal / scope | Exit criteria (FR) | Release state |
 |---|---|---|---|
 | **M0 — scaffold, identity, plumbing** | Plugin directory/CMake, identity metadata, buses (mono/stereo), parameter table/APVTS, state v1, host bypass, test scaffold, SPDX headers, AGPLv3 notices, lane wiring (`tryhard_dev`, `check-all --plugin tryhard`), initial docs. | Builds VST3/CLAP/AU in macOS preset; plugin loads with identity; `tryhard.*` test lane green; state round-trip all ten params/defaults; host bypass bit-exact; params persistence (FR-3, FR-5, FR-6, FR-7, FR-8, FR-10, FR-11, FR-21 metadata, FR-22 buses). | untagged |
-| **M1 — core chain, Peak limiter** | Global Gain, Side Trim (mono inert logic), Peak limiter (ceiling/release/link, lookahead, final clamp), 20 ms smoothing, latency reporting Peak, GR/output meter detector internals; red/green tests. | FR-12, FR-13, FR-14 DSP/processor behavior, FR-18 Peak limiter behavior, FR-19 link (min+dB), FR-4 Peak latency, FR-21 DSP automation smoothing, FR-1/FR-2 tests; limiter ceiling/release/link/latency/state tests green; first multiarch checkpoint (Linux arm64 + x64 lanes green). True Peak mode selection may persist but processes as Peak until M4. | untagged |
+| **M1 — core chain, Peak limiter** | Global Gain, Side Trim (mono inert logic), Peak limiter (ceiling/release/link/character, linear-dB preview lookahead, final clamp), 20 ms smoothing, latency reporting Peak, GR/output meter detector internals; red/green tests. | FR-12, FR-13, FR-14 DSP/processor behavior, FR-18 Peak limiter behavior including Character, FR-19 link (min+dB), FR-4 Peak latency, FR-21 DSP automation smoothing, FR-1/FR-2 tests; limiter ceiling/release/character/link/latency/state tests green; first multiarch checkpoint (Linux arm64 + x64 lanes green). True Peak mode selection may persist but processes as Peak until M4. | untagged |
 | **M2 — Waveshaper** | Waveshaper curve + numerical stability TDD; base-rate Peak integration of the stage (no oversampling yet); `plugins/tryhard/doc/human/waveshaper.md` human doc delivered; tests. | FR-15, FR-16 with full stability matrix, FR-20 stage bypass bit-exact; owner reviews assertions before implementation; human waveshaper doc current; curve tests green under sanitizers; multiarch checkpoint. | untagged |
 | **M3 — Clipper** | Clipper sine-knee curve + ceiling proof; base-rate Peak integration (no oversampling yet); clip duty/depth detector internals; tests. | FR-17 static ceiling/knee, FR-20 stage bypass bit-exact, FR-25 clip detector math; owner reviews assertions before implementation; ceiling tests green under sanitizers; multiarch checkpoint. | untagged |
 | **M4 — True Peak + oversampling** | Shared 4× polyphase FIR resampler; Peak nonlinear path becomes 4× through WS/Clip then downsampled before the base-rate limiter; True Peak mode runs one 4× path through WS/Clip/Limiter, downsampled after the limiter; guards + final base-rate clamp; topology transitions/latency updates; true-peak meter source; Waveshaper and Clipper base-rate ceiling tests re-run after decimation; adversarial ceiling/aliasing measurements recorded and guard values finalized. | FR-4 latency matrix; FR-17/18/20 ceilings after decimation; FR-18 True Peak mode with dBTP ceiling gate; FR-1 click-free topology transitions; FR-25/26/27 meter sources available; oversampler tests green; multiarch checkpoint. | untagged |
@@ -1029,7 +1104,7 @@ multiarch run is a milestone-exit checkpoint.
 | Latency changes when toggling Peak nonlinear stages or Limiter Mode | Deterministic formula plus fade-to-zero topology swap and message-thread `setLatencySamples` publish; tests verify exact sample delay and host update; Fade masks audio discontinuity. |
 | 4× double-precision CPU on Asahi/Linux arm64 | Polyphase FIR keeps cost ~260 mult per pass per channel; measure M4 CPU; no arch intrinsics; plain portable loops first; optimize only with measured need. |
 | Waveshaper numerical cliff near Steepness 0 | `s == 0` branch, `s < 1e-6` guard, `expm1` stable forms; dense numerical TDD gate before implementation; float/double comparison tests. |
-| Hidden ceiling overshoot in smoothing/rounding | `g_safe = min(g_raw, r[k])`; final hard clamp always active; tests assert exact ceiling in dense adversarial suites. |
+| Hidden ceiling overshoot in smoothing/rounding | Preview landing `A[n] >= R[n-L_proc]` by construction; floating-point rounding guard; final hard clamp always active; tests assert exact ceiling in dense adversarial suites. |
 | Mono/stereo layout mis-detection or stale Side Trim UI | Atomic mono flag updated per block/prepare; DSP pass-through on mono; UI polls 30 Hz; tests for mono bus and layout switch. |
 | Meter thread-safety/click latency | Lock-free atomics only, audio writes/UI reads; reset flags consumed audio-side; no allocation or locks in audio path; sanitizer tests. |
 | Panel size/styles differ from owner expectation | 780×340 logical baseline fixed; M5 owner eyeball iterations per visual-grammar process; clamps keep text in columns at every zoom. |
@@ -1048,7 +1123,10 @@ ceiling ≥ −0.15 dBFS); True Peak 4× ITU-style linear-phase FIR
 (superseded architecture row); limiter link shared worst-case linear
 gain (minimum of the two = greater attenuation, max reduction) + dB
 blend; limiter ceiling threshold + Release rotary 10–1000 ms
-log/default 100 ms non-automatable; waveshaper above-0 +3 dBFS
+log/default 100 ms non-automatable; limiter attack linear-in-dB
+preview ramps landing at the lookahead deadline and non-automatable
+Character selector (4 dB-domain release geometries, default Smooth);
+waveshaper above-0 +3 dBFS
 asymptote; S-shaped Waveshaper curve; meter scales/duty/depth/30 Hz;
 ceilings hard at output via guard + final base-rate clamp, no
 Waveshaper guard and no per-stage guard cascade; oversampling
@@ -1071,7 +1149,7 @@ this document, not product rulings; the owner may veto at review.
 | Limiter | Peak and True Peak detectors, 4× BS.1770-style FIR, ceiling/lookahead/attack/release law, link min+dB, latency matrix (FR-4), guards/clamp. | §3.5, §3.6 |
 | Oversampling / aliasing policy | Fixed 4×: dedicated True Peak all-through path; Peak shared 4× for WS/Clip only when active; all-off Peak no resampler; 257-tap FIR, 64-sample base roundtrip latency; guard/clamp; CPU risk; tests. | §3.5, §7, §9 |
 | Metering mechanics | Exact windows/ballistics for duty/depth/GR/output/lamp; atomics transport; 30 Hz UI poll. | §3.8, §6.4 |
-| Host identity and parameter plumbing | Identity values; ten parameter IDs/ranges/defaults/automation; state v1 params only incl. zoom; 20 ms smoothing; state load snap. | §1, §5 |
+| Host identity and parameter plumbing | Identity values; eleven parameter IDs/ranges/defaults/automation; state v1 params only incl. zoom; 20 ms smoothing; state load snap. | §1, §5 |
 | Panel implementation | 780×340 logical grid/columns, violet palette rule, amber rings, meter drawing/skins, zoom child transform, ASCII strings, four automation rings. | §6 |
 
 ### 10.3 Open items

@@ -93,9 +93,10 @@ enabled) bends peaks, the Clipper (when enabled) clips the tallest spikes
 at its fixed ceiling, and the Limiter catches what remains at its ceiling.
 Side Trim adjusts width without touching the mono sum. Section-level moves
 are available through host automation of Global Gain, Side Trim and
-Waveshaper Steepness. For printing, the limiter mode, ceiling and release
-are set per session (Peak or True Peak; ceiling 0 to −3 dBFS; release
-10 ms to 1000 ms). Host bypass is the full A/B bypass.
+Waveshaper Steepness. For printing, the limiter mode, ceiling, release
+and character are set per session (Peak or True Peak; ceiling 0 to
+−3 dBFS; release 10 ms to 1000 ms; character Aggressive, Quick, Smooth
+or Calm). Host bypass is the full A/B bypass.
 
 ---
 
@@ -115,7 +116,8 @@ are set per session (Peak or True Peak; ceiling 0 to −3 dBFS; release
   Limiter. No internal global bypass control exists.
 - **FR-11 Default state** — Global Gain 0 dB; Side Trim 0 dB; Waveshaper
   OFF, Steepness 0%; Clipper OFF; Limiter Mode Peak; Limiter Ceiling
-  0 dBFS; Limiter Link 100%; Limiter Release 100 ms; panel zoom 100%.
+  0 dBFS; Limiter Link 100%; Limiter Release 100 ms; Limiter Character
+  Smooth; panel zoom 100%.
 - **FR-20 Stage identity** — a switched-off Waveshaper or Clipper produces
   output bit-exact with its input (no gain, curve, filtering, latency or
   other processing).
@@ -133,6 +135,7 @@ Parameter summary:
 | Limiter Ceiling | 0 … −3 dBFS | 0 dBFS | no | Limiter threshold and output ceiling (FR-18) |
 | Limiter Link | 0 … 100 % | 100 % | yes | Limiter channel link (FR-19) |
 | Limiter Release | 10 … 1000 ms (log) | 100 ms | no | Limiter gain-release time (FR-18) |
+| Limiter Character | Aggressive / Quick / Smooth / Calm | Smooth | no | Limiter release geometry (FR-18) |
 | Panel zoom | 75 / 100 / 125 / 150 / 200 % | 100 % | no | UI-only (FR-29) |
 
 ### 10.2 Stages
@@ -195,8 +198,8 @@ Parameter summary:
   user parameter. Processing is memoryless per-sample, per channel. The
   ceiling guarantee holds at the plugin output after any oversampling
   decimation.
-- **FR-18 Limiter mode, ceiling and release** — always in the path.
-  **Mode** is a two-state modality: **Peak** (default, sample-peak
+- **FR-18 Limiter mode, ceiling, release and character** — always in the
+  path. **Mode** is a two-state modality: **Peak** (default, sample-peak
   limiting) or **True Peak** (inter-sample-aware limiting). **Ceiling**
   is continuous over **0 … −3 dBFS**, default **0 dBFS**, and is also the
   limiter threshold: signals at or below the ceiling pass unchanged,
@@ -204,10 +207,16 @@ Parameter summary:
   true peaks (True Peak mode) at or below the ceiling. **Release** is
   continuous over **10 … 1000 ms** (logarithmic), default **100 ms**, and
   sets how fast gain reduction recovers after peaks fall below the
-  ceiling. Attack/lookahead, detector and oversampling details are
-  technical specification items. No other limiter character controls
-  exist; mode, ceiling and release are not automatable. The ceiling
-  guarantee holds at the plugin output after any oversampling decimation.
+  ceiling; it is the 63.2 % gain-reduction recovery time in every
+  character. **Character** is a four-position release-geometry selector:
+  **Aggressive**, **Quick**, **Smooth** (default) and **Calm**; it
+  changes only the shape of the release recovery, from fast initial
+  return (Aggressive) to slowest onset and fastest settle after Release
+  (Calm). Attack/lookahead, detector, release curve and oversampling
+  details are technical specification items. Mode, ceiling, release and
+  character are not automatable; no other limiter controls exist. The
+  ceiling guarantee holds at the plugin output after any oversampling
+  decimation.
 - **FR-19 Limiter channel link** — continuous **0–100 %**, default
   **100 %**. At 100 % gain reduction is fully shared between channels
   (stereo-linked, image stays put); at 0 % the channels limit
@@ -222,9 +231,9 @@ Parameter summary:
 - **FR-21 Automatable controls** — **Global Gain**, **Side Trim**,
   **Waveshaper Steepness** and **Limiter Link** are automatable. Every
   other parameter is UI-only and non-automatable: Waveshaper enable,
-  Clipper enable, Limiter Mode, Limiter Ceiling, Limiter Release, panel
-  zoom. Each automatable control carries the amber ring (one ring per
-  automatable control; four rings in the panel).
+  Clipper enable, Limiter Mode, Limiter Ceiling, Limiter Release, Limiter
+  Character, panel zoom. Each automatable control carries the amber ring
+  (one ring per automatable control; four rings in the panel).
 
 ### 10.4 Channel layouts
 
@@ -254,8 +263,10 @@ Linux). Format and platform standing is FR-5/FR-6.
   multiple automation rings above. Continuous values are rotaries with a
   name + unit caption below; on/off booleans are checkboxes with caption
   below that dims when off; the limiter mode is a two-position sliding
-  pill whose caption never dims (modality has no off state). Amber rings
-  mark only the four automatable controls. TryHard's signature accent is
+  pill whose caption never dims (modality has no off state); limiter
+  Character is a four-position stepped rotary selector captioned
+  `Character` with no amber ring. Amber rings mark only the four
+  automatable controls. TryHard's signature accent is
   violet (`#9b7ede`) on the shared dark base: it is used only for
   non-semantic panel identity chrome (title, stage headers, hover/focus
   styling) and never carries state meaning. Green means running/on and

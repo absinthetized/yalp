@@ -3,11 +3,16 @@
 > **Audience: AI/owner process material** — milestone plan and checkpoint
 > ledger. Humans: start at the docs map.
 >
-> v1 — 2026-12-28. Branch **`tryhard-m1`**, base **`main@6ad9906`**
-> (merged `TryHard_TS-v0.1.md` with the M1 multiarch ruling). Commit
-> policy per `AGENTS.md`: plan approved by the owner before coding;
-> source commits keep the per-commit eyeball gate; docs-only commits may
-> land directly; red/green per rule 8.
+> v1.1 — 2026-12-28. Branch **`tryhard-m1`**, base **`main@6ad9906`**
+> (merged `TryHard_TS-v0.1.md` with the M1 multiarch ruling). Owner
+> rulings after v1: limiter attack is linear-in-dB preview ramps landing
+> exactly at the lookahead deadline (no ease); limiter gains a
+> non-automatable four-position Character release selector with a
+> dB-domain release curve. TS §3.6, FR-18/FR-21/FR-24 and this plan carry
+> the amended contract (docs-only C1b). Commit policy per `AGENTS.md`:
+> plan approved by the owner before coding; source commits keep the
+> per-commit eyeball gate; docs-only commits may land directly;
+> red/green per rule 8.
 
 ## Goal (TS §8 M1)
 
@@ -28,12 +33,18 @@ parameters persist but no stage exists until M2/M3.
   mono bus leaves the single channel untouched while the smoother keeps
   tracking its target; layout updates the atomic `isMonoBus` flag.
 - Limiter (FR-18, FR-19): Peak mode always in the path; ceiling is the
-  threshold and ceiling (0…−3 dBFS, immediate); Release 10–1000 ms
-  one-pole time constant with 20 ms coefficient smoothing; Link 0–100 %
-  (worst-case linear gain + dB blend) smoothed 20 ms; 1.5 ms lookahead
-  sliding-minimum envelope with hard per-sample safety; final base-rate
-  clamp at the active contract ceiling. True Peak selection persists and
-  processes through the same Peak path in M1 (M4 replaces it).
+  threshold and ceiling (0…−3 dBFS, immediate; window reductions
+  recomputed on ceiling change); 1.5 ms lookahead linear-in-dB preview
+  attack ramps landing exactly at the deadline (`A[n] = max_m (m/L) *
+  R[n-m]`, ceiling by construction); dB-domain release
+  `D_rel(t) = D0 * exp(-(t/(R_s*fr))^p)` with Release 10–1000 ms as the
+  63.2 % dB recovery time and 20 ms Release-time smoothing; Character
+  selector Aggressive/Quick/Smooth/Calm (`p = 1.0/1.25/1.5/2.0`, default
+  Smooth, non-automatable; change mid-release restarts from current
+  reduction); Link 0–100 % (worst-case linear gain + dB blend) smoothed
+  20 ms; final base-rate clamp at the active contract ceiling. True Peak
+  selection persists and processes through the same Peak path in M1 (M4
+  replaces it).
 - Latency (FR-4, Peak): `L = max(1, lround(0.0015 * sampleRate))`; reported
   via `setLatencySamples` in `prepareToPlay` (M1 has no topology change).
 - Meter detector internals (FR-26, FR-27 sources): limiter gain reduction
@@ -41,9 +52,9 @@ parameters persist but no stage exists until M2/M3.
   (post-clamp sample peak, 300 ms dB bar release, numeric hold with
   reset flag and mode-switch reset), written to atomics; never alter
   audio.
-- Smoothing (FR-21): Global Gain, Side Trim, Link and the Release
-  coefficient are per-sample one-pole smoothers (20 ms) with exact snap;
-  ceiling takes effect immediately.
+- Smoothing (FR-21): Global Gain, Side Trim, Link and Release time are
+  per-sample one-pole smoothers (20 ms) with exact snap; Character is a
+  discrete non-automatable choice; ceiling takes effect immediately.
 - Determinism/RT safety (FR-1, FR-2): all DSP buffers allocated in
   `prepareToPlay`; block splitting without reallocation; whole-block vs
   split-block bit-identical output; repeated prepare resets state;
@@ -59,15 +70,17 @@ Deliverables (paths under `plugins/tryhard/` unless noted):
 
 | Path | M1 contents |
 |---|---|
-| `src/dsp/constants.h` | All M1 constants in one place: 20 ms smoothing, 1.5 ms lookahead, 300 ms meter release, −60 dB display floor, default ceiling/release/link, snap epsilons, 1e-12 magnitude guard |
+| `src/dsp/constants.h` | All M1 constants in one place: 20 ms smoothing, 1.5 ms lookahead, 300 ms meter release, −60 dB display floor, default ceiling/release/link/character `p` table, snap epsilons, 1e-12 magnitude guard |
 | `src/dsp/smoother.h` | Header-only `OnePoleSmoother` (per-sample one-pole, target, snap, settled check) |
 | `src/dsp/gain_stage.{h,cpp}` | `GainStage`: Global Gain + Side Trim M/S matrix, mono-inert branch, double matrix arithmetic |
-| `src/dsp/limiter.{h,cpp}` | `PeakLimiter`: sliding-minimum monotonic deque, delay line, attack/release envelope, safety `min`, stereo link, output multiply |
+| `src/dsp/limiter.{h,cpp}` | `PeakLimiter`: input/delay ring `L+1`, required-reduction ring `L+1`, linear-in-dB preview ramps, dB-domain release segment with Character `p`, ceiling-change window recompute, stereo link, output multiply |
 | `src/dsp/meters.{h,cpp}` | `GainReductionMeter`, `OutputPeakMeter`, `MeterBank` (detector states + atomic slots + reset flag) |
-| `src/dsp/chain.{h,cpp}` | `Chain`: fixed M1 chain Global Gain → Side Trim → Peak limiter → final clamp, block splitting, parameter snapshot, meter updates, latency `L` |
-| `src/plugin/TryHardProcessor.{h,cpp}` | Reads APVTS atomics per block, drives `Chain`, splits oversized blocks, resets/snaps on prepare and state load, reports latency, updates `isMonoBus`, exposes lock-free meter accessors/reset for tests and the M5 editor |
-| `CMakeLists.txt` | Add `src/dsp/*.cpp` to `TryHard` and `tryhard_tests`; add M1 test sources; new ctest entries `tryhard.smoother`, `tryhard.gain`, `tryhard.limiter`, `tryhard.chain`, `tryhard.meters`, `tryhard.wiring`; tag-scope existing entries |
+| `src/dsp/chain.{h,cpp}` | `Chain`: fixed M1 chain Global Gain → Side Trim → Peak limiter → final clamp, block splitting, parameter snapshot (including `lim_character`), meter updates, latency `L` |
+| `src/plugin/parameters.cpp` | Add `lim_character` choice between `lim_release` and `lim_link` (TS §5 order, labels, default Smooth, non-automatable) |
+| `src/plugin/TryHardProcessor.{h,cpp}` | Reads APVTS atomics per block (including `lim_character`), drives `Chain`, splits oversized blocks, resets/snaps on prepare and state load, reports latency, updates `isMonoBus`, exposes lock-free meter accessors/reset for tests and the M5 editor |
+| `CMakeLists.txt` | Add `src/dsp/*.cpp` to `TryHard` and `tryhard_tests` as stages land; add M1 test sources; new ctest entries `tryhard.smoother`, `tryhard.gain`, `tryhard.limiter`, `tryhard.chain`, `tryhard.meters`, `tryhard.wiring`; keep existing ctest entries |
 | `tests/dsp/smoother_test.cpp`, `gain_stage_test.cpp`, `limiter_test.cpp`, `chain_test.cpp`, `meters_test.cpp` | Catch2 JUCE-free M1 assertions (below) |
+| `tests/plugin/plumbing_test.cpp` | M0 parameter/state assertions updated from ten to eleven parameters with `lim_character` |
 | `tests/plugin/dsp_wiring_test.cpp` | JUCE-linked processor wiring assertions (below) |
 | `doc/human/code-tour.md`, `doc/ai/README.md`, `doc/ai/m1-plan.md` | Snapshot file map / entry-point chain update (C8); ledger index row |
 
@@ -104,27 +117,34 @@ Explicit non-goals of M1:
   `L'=M+k*S`, `R'=M-k*S`, cast to float.
 - **`PeakLimiter`** — `prepare(sampleRate, numChannels)` computes
   `L = max(1, lround(0.0015 * sampleRate))` and allocates per channel:
-  delay ring `L` samples (zeroed), required-gain ring `L+1` (filled 1.0),
-  monotonic deque ring capacity `L+1` (indices + values), envelope `g = 1`.
-  `setTargets(ceilingDb, releaseMs, linkPercent)`: ceiling linear
-  `C_lim = 10^(ceilingDb/20)` taken immediately; release coefficient
-  `a_rel = exp(-1 / (releaseMs * 0.001 * sampleRate))` smoothed 20 ms;
-  `ell = linkPercent/100` smoothed 20 ms. Per sample and channel:
-  `r[n] = min(1.0, C_lim / max(|x[n]|, 1e-12))` (double), push into the
-  deque popping back `>= r` and front outside `[n-L, n]`;
-  `m = deque min`; emerging sample is delayed `x[n-L]` (zero for `n < L`);
-  `r_k = r[n-L]` (1.0 for `n < L`); attack tau `max(1.0, L/4.6)` samples,
-  `g_raw = m < g_prev ? m + (g_prev-m)*a_attack : m + (g_prev-m)*a_rel`;
-  `if (m >= 1 - 1e-6 && g_raw > 1 - 1e-6) g_raw = 1.0;`
-  `g_safe = min(g_raw, r_k); g_prev = g_safe`. Stereo link after both
+  input ring `L+1` samples (zeroed; supplies both the delayed output
+  `x[n-L]` and the window magnitudes) and required-reduction ring `L+1`
+  dB (zeroed); reduction state `D = 0`, `releaseActive = false`,
+  `D0 = 0`, `n_start = 0`. No deque. `setTargets(ceilingDb, releaseMs,
+  linkPercent, character)`: ceiling linear `C_lim = 10^(ceilingDb/20)`
+  taken immediately; if `C_lim` changed, recompute the stored `R` ring
+  from the input ring with the new ceiling; release time
+  `R_s = releaseMs * 0.001` smoothed 20 ms one-pole (snap on
+  prepare/reset); `ell = linkPercent/100` smoothed 20 ms; Character
+  discrete index `0..3` mapping to `p = 1.0/1.25/1.5/2.0` (change while
+  release active restarts segment: `D0 = D_prev`, `n_start = n`, new
+  `p`). Per sample and channel: write `x[n]` into the input ring; compute
+  `R[n] = max(0, 20 * log10(max(|x[n]|, 1e-12) / C_lim))` (dB, double)
+  into the `R` ring; `A = max over m = 0..L of (m/L) * R[n-m]`;
+  `R_emerging = R[n-L]`; if `A >= D_prev` → `D = A`,
+  `releaseActive = false`; else start/continue release segment with
+  `D_rel = D0 * exp(-((t / (R_s * sampleRate))^p))`, `t = n - n_start`;
+  if `A >= D_rel` → `D = A`, `releaseActive = false`, else `D = D_rel`;
+  snap `D < 1e-6` dB to `0.0` and `releaseActive = false`;
+  `g_safe = D == 0 ? 1.0 : 10^(-D/20)` (double). Stereo link after both
   channels: `g_shared = min(g_safe_L, g_safe_R)`,
   `GR_own = 20log10(g_safe)`, `GR_shared = 20log10(g_shared)`,
   `GR_eff = GR_own + ell * (GR_shared - GR_own)`,
   `g_eff = 10^(GR_eff/20)`; mono `g_eff = g_safe`. Output
-  `float(double(x_delayed) * g_eff)`; also reports per-sample worst
-  `min_ch(g_eff)` for the GR meter. `reset()` clears delay/r rings and
-  deque, fills r with 1.0, sets `g_prev = 1`, snaps smoothers to current
-  targets. All memory sized in `prepare`.
+  `float(double(x[n-L]) * g_eff)`; also reports per-sample worst
+  `min_ch(g_eff)` for the GR meter. `reset()` clears input/R rings,
+  `D = 0`, `releaseActive = false`, `D0 = 0`, snaps smoothers to current
+  targets. All memory sized in `prepare`; no allocation in process.
 - **`Chain`** — `prepare(Config{sampleRate, numChannels, maxBlockSamples})`
   sizes the per-sample worst-gain scratch to `maxBlockSamples`; `reset`
   clears all stages/meter detector state and snaps smoothers;
@@ -155,10 +175,11 @@ Explicit non-goals of M1:
   latency `L` via `setLatencySamples` when it changes. `processBlock`:
   guard unprepared zero-channel input, read the block snapshot from
   APVTS atomics (`global_gain`, `side_trim`, `lim_ceiling`, `lim_release`,
-  `lim_link`, `lim_mode`), consume the `dspResetRequested` flag from
-  `setStateInformation` (snap + clear) or call `chain.setTargets`,
-  update `monoBusFlag`, `chain.process` on the write pointers (splitting
-  handled inside Chain). `processBlockBypassed` stays untouched. Exposes
+  `lim_character`, `lim_link`, `lim_mode`), consume the
+  `dspResetRequested` flag from `setStateInformation` (snap + clear) or
+  call `chain.setTargets`, update `monoBusFlag`, `chain.process` on the
+  write pointers (splitting handled inside Chain). `processBlockBypassed`
+  stays untouched. Exposes
   `isMonoBus()`, `getGainReductionDb()`, `getOutputPeakBarDb()`,
   `getOutputPeakHoldDb()`, `requestOutputHoldReset()`.
 
@@ -218,23 +239,45 @@ claimed, tolerance `1e-5` / 0.1 dB where numeric.
 3. Unity below ceiling: with input at least 0.1 dB below the ceiling
    (DC, sine, noise, silence, impulse) output equals input delayed by `L`
    bit-exact (unity multiply by 1.0); limiter reports worst gain 1.0.
-4. Lookahead warning: DC 0.25 with a 2.0 impulse entering at index `p`
-   (ceiling 0 dB) → output is already below 0.25 at output index `p`
-   (attack starts when the impulse enters the lookahead window, `L`
-   samples before the impulse emerges at `p + L`); the impulse output at
-   `p + L` respects the ceiling.
-5. Release: impulse 2.0 at `p` followed by DC 0.25; after the peak output,
-   the gain (output/0.25) recovers with one-pole time constant
-   `R_seconds * fs`: at `R = 100 ms`, `(g - g_peak)/(1 - g_peak)` is
-   `1 - e^-1 = 0.632` within 0.02 at one `R` after the peak output;
-   `R = 10` and `R = 1000 ms` endpoints match their expected time
-   constants; recovery is monotone faster for smaller `R`; release starts
-   only after the peak output sample.
-6. Release-coefficient smoothing: changing `R` from 10 ms to 1000 ms
-   mid-release changes the slope gradually — the first sample after the
-   change follows the old coefficient (no step/slope jump) and after
-   several 20 ms time constants follows the new one; ceiling still holds.
-7. Link (stereo; L impulse above ceiling, R below): `link = 0` → R output
+4. Attack preview ramps (linear-in-dB, exact landing): DC 0.25 with a
+   single 2.0 impulse at input index `p` (ceiling 0 dB) on top; required
+   reduction `R = 20*log10(2.0 / C)`. Before `p`, reduction is 0. For
+   `k = 1..L`, at output time `n = p + k` the measured reduction
+   `-20*log10(|y[n] / delayed_input[n]|)` equals `(k/L) * R` within
+   `1e-4` dB (constant dB slope, linear-in-dB ramp); the last step
+   `D(L) - D(L-1)` equals `R/L` within tolerance (no gain step at the
+   deadline); `D(L) == R`; reduction begins in the lookahead window
+   before the impulse emerges (`D(p+1) > 0`); output at `p + L` respects
+   the ceiling. Repeat with ceiling −3 dBFS and with two overlapping
+   impulses of different depths: envelope equals the `max` of their ramps
+   within tolerance and never exceeds the ceiling.
+5. Release curve and Character: impulse 2.0 at `p` followed by DC 0.25;
+   peak output at `n0 = p + L`; release segment starts at `n0 + 1`
+   (`t = n - n_start`), `D0 = R`. For each Character
+   `p = 1.0/1.25/1.5/2.0` the measured dB reduction
+   `-20*log10(output / 0.25)` follows
+   `D(t) = D0 * exp(-(t / (R_s * fs))^p)` within `1e-4` dB over
+   `t = 0..3 R_s fs`; at `t = R_s * fs` (use `R = 100 ms` at 48/96 kHz,
+   integer sample count) reduction is `D0 * e^-1` (63.2 % recovered in
+   dB) for every Character; shape ordering: at `t = 0.5 R` remaining
+   reduction is strictly larger for larger `p`, at `t = 2 R` strictly
+   smaller; `R = 10` and `R = 1000 ms` endpoints match their curves;
+   smaller `R` recovers faster (monotone in `R`); release only starts
+   after the peak output sample (`n0` still at `D = R`, no decay during
+   attack).
+6. Release-time smoothing: changing `R` from 10 ms to 1000 ms mid-release
+   feeds a 20 ms one-pole smoothed `R_s`: first sample after the change
+   has no value/slope step (delta close to old slope), the change spreads
+   over several 20 ms time constants, and after them the release follows
+   the new time constant; ceiling still holds; reduction stays monotone
+   decreasing.
+7. Character change mid-release: switching e.g. Aggressive → Calm while
+   a release segment is active restarts the segment from the current
+   reduction: the change sample has the same reduction as the previous
+   sample (within `1e-9` dB, no step), subsequent samples follow the new
+   `p` curve anchored at that value; switching to a faster Character is
+   also continuous; ceiling holds.
+8. Link (stereo; L impulse above ceiling, R below): `link = 0` → R output
    bit-exact delayed input, L reduced; `link = 100` → both channels get
    the same gain `min(g_safe_L, g_safe_R)` (applied gains equal within
    `1e-6`), R attenuated by the L reduction; `link = 50` → measured
@@ -243,12 +286,15 @@ claimed, tolerance `1e-5` / 0.1 dB where numeric.
    `link ∈ {0, 25, 50, 75, 100}` on dense stereo signals; mono output is
    bit-identical for `link = 0` and `link = 100`; link step 0 → 100 is
    smoothed over 20 ms (no step) and ceiling holds during the transition.
-8. Ceiling change immediate: stepping ceiling 0 → −6 dB with a −3 dBFS
-   signal applies the new ceiling on the very next output sample (envelope
-   handles the transition; clamp/envelope never exceed it).
-9. Determinism/reset: whole vs odd-chunked processing bit-identical;
-   `prepare`/`reset` restores the initial state (same input → same
-   output bit-identical); stress input with all ranges no NaN/Inf.
+9. Ceiling change immediate: stepping ceiling 0 → −6 dB with a −3 dBFS
+   signal recomputes the stored window and applies the new ceiling on
+   the very next output sample (gain may step on the abrupt ceiling
+   change; envelope/clamp never exceed the new ceiling); also test
+   −3 dBFS ceiling with a −3 dBFS signal and returning to 0 dBFS.
+10. Determinism/reset: whole vs odd-chunked processing bit-identical;
+    `prepare`/`reset` restores the initial state (same input → same
+    output bit-identical); stress input with all ranges and all
+    Characters no NaN/Inf.
 
 **`tryhard.meters`** (`tests/dsp/meters_test.cpp`, tag `[meters]`):
 
@@ -279,17 +325,18 @@ claimed, tolerance `1e-5` / 0.1 dB where numeric.
    before limiting (side boost causes the limiter to see more peak);
    final output after clamp never exceeds `(float)C_lim`.
 3. Default snapshot (`global 0`, `side 0`, `ceiling 0`, `release 100`,
-   `link 100`, `Peak`, mono/stereo): input below 0 dBFS emerges bit-exact
-   delayed by `L`; input above 0 dBFS limited.
+   `character 2` (Smooth), `link 100`, `Peak`, mono/stereo): input below
+   0 dBFS emerges bit-exact delayed by `L`; input above 0 dBFS limited.
 4. Oversized block: `Chain::process` with `numSamples > maxBlockSamples`
    produces bit-identical output to splitting at `maxBlockSamples`
    (scratch allocated in prepare, no reallocation).
-5. State reset: `reset(snapshot)` snaps smoother targets, clears delay
-   lines/deques/envelopes and meter state; subsequent processing matches
-   a fresh chain.
-6. Rapid automation stress (every block changes global gain, side trim,
-   ceiling, release, link across full ranges; mono and stereo; dense
-   input): output finite, ceiling respected, deterministic on repeat.
+5. State reset: `reset(snapshot)` snaps smoother targets, clears input and
+   reduction rings/envelopes and meter state; subsequent processing
+   matches a fresh chain.
+6. Rapid change stress (every block changes global gain, side trim,
+   ceiling, release across full ranges, link across full range and
+   character across all four indices; mono and stereo; dense input):
+   output finite, ceiling respected, deterministic on repeat.
 
 **`tryhard.wiring`** (`tests/plugin/dsp_wiring_test.cpp`, tag `[wiring]`):
 
@@ -302,19 +349,23 @@ claimed, tolerance `1e-5` / 0.1 dB where numeric.
    −3 dBFS holds on an over-ceiling signal; default settings pass a
    below-ceiling signal delayed by `L` bit-exact; True Peak selection
    produces output bit-identical to Peak (M1 interim); `ws_enable` /
-   `clip_enable` toggles leave audio bit-identical in M1 (no stage yet).
+   `clip_enable` toggles leave audio bit-identical in M1 (no stage yet);
+   `lim_character` reaches the limiter: same peak/DC input with Calm
+   recovers more slowly just after the peak than Aggressive (release
+   geometry visible in output).
 3. Bus/layout: mono bus passes Side Trim inert (output identical to
    side_trim 0 within bit-exactness; parameter value retained) and
    `isMonoBus()` true; stereo applies Side Trim and `isMonoBus()` false;
    changing layout + re-prepare updates the flag and state; mono sum
    invariant holds on stereo output below ceiling.
 4. State load and prepare snaps: running at default 0 dB, load a state
-   with `global_gain = +6`, `side_trim = +3`, `lim_ceiling = -1`: the
-   first block after load applies the new gain immediately from sample 0
-   (no glide), delay lines cleared (first `L` samples zero), and input
-   batched across blocks is bit-identical to one fresh processor prepared
-   with that state and fed the whole buffer (whole vs split chunk
-   invariance at processor level).
+   with `global_gain = +6`, `side_trim = +3`, `lim_ceiling = -1`,
+   `lim_character = Calm`: the first block after load applies the new
+   gain immediately from sample 0 (no glide), delay lines cleared (first
+   `L` samples zero), character target applied from the loaded state, and
+   input batched across blocks is bit-identical to one fresh processor
+   prepared with that state and fed the whole buffer (whole vs split
+   chunk invariance at processor level).
 5. Oversized host block: `processBlock` with more samples than prepared
    `samplesPerBlock` equals the same input fed in prepared-size blocks,
    bit-identical.
@@ -328,11 +379,20 @@ claimed, tolerance `1e-5` / 0.1 dB where numeric.
    bit-identical output; `setStateInformation` (valid and rejected blobs)
    leaves DSP state reset only on accepted blobs.
 
+**Updated M0 parameter/state assertions (`tests/plugin/plumbing_test.cpp`,
+C4 RED):** the parameter table grows from ten to eleven IDs in TS §5
+order, with `lim_character` after `lim_release`: name `Character`,
+choices `Aggressive`, `Quick`, `Smooth`, `Calm`, default index 2
+(`Smooth`, raw 2.0), non-automatable; state version 1 round-trip carries
+eleven `PARAM` children including `lim_character`. All other M0
+parameter/state assertions unchanged.
+
 **Retired M0 scaffold assertion:** `tests/plugin/buses_bypass_test.cpp`
 currently has `M0 pass-through: processBlock leaves samples untouched`.
 M1 replaces it (removed in the C6 RED commit) because `processBlock` now
 delays and limits; the replacement is `tryhard.wiring` above. All M0
-identity/parameters/state/buses/host-bypass assertions stay unchanged.
+identity/parameters/state/buses/host-bypass assertions stay unchanged
+apart from the parameter/state update above.
 
 **Conscious coverage gaps:** allocation-free `processBlock`/`process` is
 by construction (all vectors sized in `prepare`; no container growth in
@@ -346,12 +406,13 @@ Meter detector internals are tested; UI drawing/scale clamping is M5.
 | # | Commit | Contents | Checkpoint |
 |---|---|---|---|
 | C1 | `docs: TryHard M1 implementation plan` | this file only (docs-only) | owner approves before any source edit |
+| C1b | `docs: TryHard M1 limiter attack and Character amendment` | `doc/ai/decisions.md` owner rulings; `TryHard_FR.md` FR-11/18/21/24 + summary; `TryHard_TS-v0.1.md` §3.6/§3.7/§5/§6/§7/§8/§9/§10; this plan (docs-only) | snapshot hygiene scan over FR diff (no history markers); no source touched |
 | C2 | `tryhard: RED — M1 smoother and gain-stage tests, compiling stubs` | `tests/dsp/smoother_test.cpp`, `gain_stage_test.cpp`; stubs `src/dsp/constants.h`, `smoother.h`, `gain_stage.{h,cpp}`; CMake test source/ctest entries `tryhard.smoother`, `tryhard.gain`; SPDX headers | build succeeds; `tryhard.smoother` and `tryhard.gain` fail as expected (failing summary quoted in commit message); existing tests stay green |
 | C3 | `tryhard: GREEN — 20 ms smoothers, Global Gain and Side Trim` | real `smoother.h`, `gain_stage.{h,cpp}`; CMake adds `gain_stage.cpp` to targets | same tests pass; `scripts/check-all.sh --plugin tryhard` ALL GREEN both presets; ctest entries `tryhard.smoother`, `tryhard.gain` pass |
-| C4 | `tryhard: RED — M1 Peak limiter tests, compiling stub` | `tests/dsp/limiter_test.cpp`; stub `src/dsp/limiter.{h,cpp}`; CMake ctest `tryhard.limiter`; SPDX headers | build succeeds; `tryhard.limiter` fails as expected (summary quoted); other tests green |
-| C5 | `tryhard: GREEN — Peak limiter with lookahead, release, link and ceiling` | real `limiter.{h,cpp}`; CMake source in targets | `tryhard.limiter` passes; lane green both presets |
+| C4 | `tryhard: RED — M1 Peak limiter tests and parameter table update, compiling stub` | `tests/dsp/limiter_test.cpp`; stub `src/dsp/limiter.{h,cpp}`; `tests/plugin/plumbing_test.cpp` updated to eleven parameters incl. `lim_character`; CMake ctest `tryhard.limiter` and stub source in `tryhard_tests`; SPDX headers | build succeeds; `tryhard.limiter`, `tryhard.parameters`, `tryhard.state` fail as expected (summary quoted); other tests green |
+| C5 | `tryhard: GREEN — Peak limiter with preview attack, Character release, link and ceiling` | real `limiter.{h,cpp}`; `src/plugin/parameters.cpp` adds `lim_character`; CMake source in targets | `tryhard.limiter`, `tryhard.parameters`, `tryhard.state` pass; lane green both presets |
 | C6 | `tryhard: RED — M1 chain, meter and processor wiring tests, compiling stubs` | `tests/dsp/chain_test.cpp`, `meters_test.cpp`, `tests/plugin/dsp_wiring_test.cpp`; stubs `chain.{h,cpp}`, `meters.{h,cpp}`; processor accessor stubs (`isMonoBus`, meter getters/reset); remove obsolete M0 pass-through case; CMake sources/ctest `tryhard.chain`, `tryhard.meters`, `tryhard.wiring`; SPDX headers | build succeeds; `tryhard.chain`, `tryhard.meters`, `tryhard.wiring` fail as expected (summary quoted); M0 tests still green |
-| C7 | `tryhard: GREEN — chain, meter detectors, processor DSP wiring, latency` | real `chain.{h,cpp}`, `meters.{h,cpp}`, `TryHardProcessor.{h,cpp}` wiring (`prepareToPlay`, `processBlock`, latency, snapshot/reset, atomics); CMake sources in `TryHard` and `tryhard_tests` | `scripts/check-all.sh --plugin tryhard` ALL GREEN (macos + macos-sanitize); all `tryhard.*` ctest entries pass including old M0 ones |
+| C7 | `tryhard: GREEN — chain, meter detectors, processor DSP wiring, latency` | real `chain.{h,cpp}`, `meters.{h,cpp}`, `TryHardProcessor.{h,cpp}` wiring (`prepareToPlay`, `processBlock`, latency, snapshot/reset incl. `lim_character`, atomics); CMake sources in `TryHard` and `tryhard_tests` | `scripts/check-all.sh --plugin tryhard` ALL GREEN (macos + macos-sanitize); all `tryhard.*` ctest entries pass including old M0 ones |
 | C8 | `docs: TryHard M1 docs — code tour and ledger map` | `doc/human/code-tour.md` file map/entry-point chain for the DSP chain; `doc/ai/README.md` adds `m1-plan.md`; snapshot hygiene scan over human-doc diff | `scripts/check-version.sh tryhard` OK (untagged, changelog none); `scripts/check-all.sh --plugin tryhard` still ALL GREEN; diff scanned for history markers |
 
 Source-file count exceeds the 5–7 reference warning by the milestone's

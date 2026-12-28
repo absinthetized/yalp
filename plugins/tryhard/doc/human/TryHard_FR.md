@@ -25,7 +25,8 @@ last decibels without EQ, colour or repair. Its signal flow is fixed:
 **Global Gain** sets how hard the chain is driven. **Side Trim** balances
 mid against side for width and width movement. **Waveshaper** bends peaks
 along one smooth saturating curve to raise density.
-**Clipper** shaves the largest spikes with a tiny soft knee at −0.1 dBFS.
+**Clipper** shaves the largest spikes with a tiny soft knee at a fixed
+ceiling above 0 dBFS.
 **Limiter** catches what remains and holds the output ceiling. Every stage
 except the Limiter may be switched off; the host's bypass turns the whole
 plugin off. There is no output compensation: the user sets drive, the
@@ -130,7 +131,7 @@ Parameter summary:
 | Side Trim | −3 … +3 dB | 0 dB | yes | Side only, 0 dB neutral (FR-13) |
 | Waveshaper enable | OFF / ON | OFF | no | Checkbox; off overrides Steepness automation (FR-15) |
 | Waveshaper Steepness | 0 … 100 % | 0 % | yes | 0 % = identity (FR-15, FR-16) |
-| Clipper enable | OFF / ON | OFF | no | Checkbox; fixed ceiling −0.1 dBFS (FR-17) |
+| Clipper enable | OFF / ON | OFF | no | Checkbox; fixed ceiling above 0 dBFS (FR-17) |
 | Limiter Mode | Peak / True Peak | Peak | no | Two-state modality (FR-18) |
 | Limiter Ceiling | 0 … −3 dBFS | 0 dBFS | no | Limiter threshold and output ceiling (FR-18) |
 | Limiter Link | 0 … 100 % | 100 % | yes | Limiter channel link (FR-19) |
@@ -187,17 +188,20 @@ Parameter summary:
   item; harmonic generation is a consequence of the shaping, not a colour
   feature, and there are no tone, curve or bias controls.
 - **FR-17 Clipper** — optional (checkbox, default OFF), with no user
-  control beyond on/off. It is a soft clipper at a fixed ceiling of
-  **−0.1 dBFS** with a tiny fixed knee: below the knee region the signal
+  control beyond on/off. It is a soft clipper at a fixed ceiling **above
+  0 dBFS** with a tiny fixed knee: below the knee region the signal
   passes unchanged; inside the knee one continuous monotone smooth blend
   joins the linear region to the ceiling; at and above the ceiling the
-  output is flat at −0.1 dBFS and never exceeds it. The curve is
-  symmetric about zero (no even-order/DC bias). The knee is small enough
-  that the stage behaves as a clipper, not as a saturator or limiter (it
-  does not bend signal well below the ceiling), and its width is not a
-  user parameter. Processing is memoryless per-sample, per channel. The
-  ceiling guarantee holds at the plugin output after any oversampling
-  decimation.
+  output is flat at the ceiling and never exceeds it. The ceiling is
+  fixed and does not track Limiter Ceiling, so the Limiter remains the
+  final output ceiling below the Clipper. The curve is symmetric about
+  zero (no even-order/DC bias). The knee is small enough that the stage
+  behaves as a clipper, not as a saturator or limiter (it does not bend
+  signal well below the ceiling), and its width is not a user parameter.
+  Processing is memoryless per-sample, per channel. The ceiling guarantee
+  holds at the plugin output after any oversampling decimation. The exact
+  ceiling level, knee constants and oversampling guard margin are
+  technical specification items.
 - **FR-18 Limiter mode, ceiling, release and character** — always in the
   path. **Mode** is a two-state modality: **Peak** (default, sample-peak
   limiting) or **True Peak** (inter-sample-aware limiting). **Ceiling**
@@ -280,7 +284,7 @@ Linux). Format and platform standing is FR-5/FR-6.
   downward from the top, 0–100 %, showing the fraction of samples clipped
   over a rolling window (~300 ms); (b) a continuous real-time
   **clip-depth / peak-reduction** numeric readout in dB, showing how far
-  incoming peaks are reduced to reach the −0.1 dBFS ceiling, smoothed
+  incoming peaks are reduced to reach the Clipper ceiling, smoothed
   over a rolling window (~300 ms, possibly slower for readability). Both
   fall to zero when the Clipper is untouched. No max-hold latch and no
   reset control.
@@ -351,11 +355,12 @@ one and records its decision in its decision log.
   proof of monotonicity, continuity in signal and in Steepness, the
   silence / +0 dBFS endpoints, and absence of hard corners or cliffs;
   per-sample CPU cost.
-- **Clipper kernel** — the exact sine-knee shape and tiny fixed width
-  (FR-17), verifying the LSP Clipper sine-knee source and Airwindows
-  clipping kernels for fit; proof that the ceiling never exceeds
-  −0.1 dBFS, signals below the knee are untouched, and the knee does not
-  bend signal well below the ceiling; attribution if reused.
+- **Clipper kernel** — the exact sine-knee shape, fixed ceiling level
+  above 0 dBFS and tiny fixed width (FR-17), verifying the LSP Clipper
+  sine-knee source and Airwindows clipping kernels for fit; proof that
+  the ceiling never exceeds the clipper ceiling, signals below the knee
+  are untouched, and the knee does not bend signal well below the
+  ceiling; attribution if reused.
 - **LSP Clipper link** — inspect LSP Clipper's link control (it appears
   to affect clipping): what it links, its semantics and whether it is
   reusable with attribution; confirm the limiter channel-link

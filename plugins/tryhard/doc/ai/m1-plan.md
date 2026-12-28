@@ -155,8 +155,9 @@ Explicit non-goals of M1:
   while `C_lim` is the float-rounded linear ceiling of the block's
   snapshot. The block start consumes the hold-reset flag and clears the
   hold when `lim_mode` differs from the previous block. Latency is `L`.
-  `ws_enable` / `clip_enable` are not passed to the DSP in M1 (and the
-  final clamp is `C_lim`; M3 adds `min(C_lim, C_clip)`).
+  `ws_enable` / `clip_enable` are not passed to the DSP in M1 (the
+  final clamp is `C_lim`; the Clipper ceiling is fixed above 0 dBFS, so
+  it never tightens the final clamp).
 - **`MeterBank`** — detector state + `std::atomic<float>` slots
   `gainReductionDb`, `outputBarDb`, `outputHoldDb` and
   `std::atomic<bool> holdResetRequest`, written at the end of each

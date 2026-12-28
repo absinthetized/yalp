@@ -5,7 +5,8 @@
 >
 > Version: v0.1 — 2026-12-27; amended 2026-12-28 (Clipper milestone,
 > untagged development, multiarch timing; limiter linear-dB preview
-> attack ramps and release Character selector).
+> attack ramps and release Character selector; Clipper ceiling moved
+> above 0 dBFS with exact level and ringing guard deferred to M3).
 > Source of truth: [../human/TryHard_FR.md](../human/TryHard_FR.md) (the
 > contract). Owner rulings live in [doc/ai/decisions.md](../../../../doc/ai/decisions.md);
 > this document holds the implementation decisions that resolve FR §11.
@@ -393,12 +394,20 @@ Properties proved/checked by tests (§7):
 ### 3.4 Clipper (FR-17, FR-25)
 
 Fixed soft clipper, no user control; per-channel independent; memoryless;
-symmetric about zero. Contract constants:
+symmetric about zero. Owner ruling 2026-12-28 (supersedes the 2026-12-26
+ceiling of −0.1 dBFS): the clipper ceiling is **fixed above 0 dBFS**,
+independent of the Limiter Ceiling (does not track it). The exact
+ceiling level, knee constants and guard margin are set in the M3
+milestone plan with recorded measurements; this section fixes the
+behavioural form. The 0.25 dB sine-knee width from the 2026-12-26 ruling
+is retained until M3 confirms the constants.
+
+Contract constants (symbolic; M3 fixes `C_clip_dB > 0`):
 
 ```
-C_clip = 10^(-0.1/20)  = 0.9885530947...   // contract ceiling -0.1 dBFS
-T_clip = 10^(-0.35/20) = 0.9605058184...   // linear edge (-0.35 dBFS)
-K_clip = C_clip - T_clip = 0.0280472763...
+C_clip = 10^(C_clip_dB/20) > 1.0      // contract ceiling above 0 dBFS
+T_clip = C_clip * 10^(-0.25/20)       // linear edge (-0.25 dB below ceiling)
+K_clip = C_clip - T_clip
 ```
 
 Transfer function for magnitude `u = |x|`, sign restored:
@@ -412,38 +421,41 @@ else
     y = sign(x) * C;                                   // flat ceiling
 ```
 
-- **Knee:** starts at `T` (−0.35 dBFS) and ends at `T + πK/2` =
-  1.0045624 (+0.0395 dBFS), reaching amplitude `C_clip` (−0.1 dBFS). The
-  output span of the knee is exactly 0.25 dB; input span is ~0.39 dB.
-  Continuity: at `u=T`, value `T`, slope `cos(0)=1`; at the upper edge,
-  value `T+K=C_clip`, slope `cos(π/2)=0`; outside slope 0. C1 continuous,
-  monotone non-decreasing, never exceeds `C_clip` in exact arithmetic.
-  Signals at or below `T` pass bit-exact.
-- **Fixed, not tracking:** the ceiling does not follow the Limiter
-  Ceiling; both limits are independent, and the final output clamp uses
-  the stricter active one (§3.5).
-- **4× guard (owner ruling 2026-12-27, guard halved same day):** because
-  FIR decimation can ring above a flat top, the Clipper's 4× processing
-  uses an internal ceiling slightly below the contract ceiling. Constants
-  live in `constants.h` and are provisional `kClipGuardDb = 0.05 dB`
-  (working ceiling `C_work` no lower than −0.15 dBFS):
+- **Knee:** starts at `T` (0.25 dB below `C_clip`) and ends at input
+  `T + πK/2` (about 0.14 dB above `C_clip` in dB terms), reaching
+  amplitude `C_clip`. The output span of the knee is exactly 0.25 dB;
+  input span is ~0.39 dB. Continuity: at `u=T`, value `T`, slope
+  `cos(0)=1`; at the upper edge, value `T+K=C_clip`, slope `cos(π/2)=0`;
+  outside slope 0. C1 continuous, monotone non-decreasing, never exceeds
+  `C_clip` in exact arithmetic. Signals at or below `T` pass bit-exact.
+- **Fixed, not tracking:** the ceiling is fixed above 0 dBFS and does not
+  follow the Limiter Ceiling. Since Limiter Ceiling is 0…−3 dBFS, the
+  clipper ceiling is always higher; the Limiter remains the final output
+  ceiling and catches what remains at its lower ceiling (§3.5).
+- **4× guard (owner ruling 2026-12-28, supersedes the 0.05 dB/−0.15 dBFS
+  cap tied to the retired −0.1 dBFS ceiling):** the ringing guard is
+  retained as an M3-tuned margin. FIR decimation can ring above a flat
+  top; the Clipper's 4× processing uses an internal working ceiling
+  slightly below the contract clipper ceiling:
 
   ```
-  C_work = C_clip * 10^(-kClipGuardDb/20)   // 10^(-0.15/20) at guard 0.05 dB
+  C_work = C_clip * 10^(-kClipGuardDb/20)
   T_work = C_work * 10^(-0.25/20)      // preserves the 0.25 dB knee shape
   K_work = C_work - T_work
   ```
 
   The same closed-form curve is evaluated with `C_work/T_work/K_work`
-  inside the 4× path. After decimation, a base-rate hard clamp at the
-  **contract** ceiling (later the final clamp at min(active ceilings),
-  §3.5) enforces `|y| <= C_clip` exactly. The guard is tuned by recorded
-  M3/M4 measurements (adversarial flat-topped signals at 44.1/48/96 kHz);
-  the owner-set ceiling on the guard is −0.15 dBFS working ceiling
-  (guard ≤ 0.05 dB); going lower needs a new owner ruling. It is never
-  allowed to remove the final clamp. Tests verify the contract ceiling
-  after downsampling on every path. (When the guard is zero or base-rate
-  M3 phase applies, `C_work == C_clip`, `T_work == T_clip`.)
+  inside the 4× path. Purpose of the guard: keep the post-decimation
+  peak overshoot close to the nominal clipper ceiling so the base-rate
+  limiter does not have to absorb extra ringing peaks (which would
+  diminish the clipper's contribution); it does not remove the ringing
+  waveform itself. The exact `kClipGuardDb` and any post-downsample
+  handling at `C_clip` in the Peak clipper path are fixed in M3 with
+  recorded measurements (adversarial flat-topped signals at
+  44.1/48/96 kHz). The final plugin output ceiling is the Limiter's
+  (§3.5); the clipper's ceiling guarantee at plugin output is met because
+  the limiter ceiling is always lower. Tests verify the clipper contract
+  ceiling after downsampling on every path.
 - **No Waveshaper guard:** the Waveshaper has no ceiling (it deliberately
   maps above 0 dBFS toward its +3 dBFS asymptote), and inside the shared
   4× path there is no decimation between Waveshaper and Clipper. No
@@ -518,29 +530,33 @@ never cascaded resamplers.
 
 1. Guard margins sit only at decimation boundaries, never stage after
    stage. The Waveshaper carries no guard (no ceiling, and no decimation
-   between Waveshaper and Clipper). The Clipper carries the 0.05 dB
-   working margin of §3.4 (`C_work`, working ceiling no lower than
-   −0.15 dBFS). In True Peak mode the 4× limiter targets `C_lim_work =
+   between Waveshaper and Clipper). The Clipper carries the M3-tuned
+   working margin of §3.4 (`C_work`; exact `kClipGuardDb` fixed in M3).
+   In True Peak mode the 4× limiter targets `C_lim_work =
    C_lim * 10^(-kLimiterGuardDb/20)` with provisional
    `kLimiterGuardDb = 0.10 dB`, same tuning rule as §3.4. This aims
    normal decimation ringing under the contract ceiling. There is no
    separate stricter guard stage after each stage; the always-on final
    base-rate clamp below is the one strict stage.
 2. At the plugin output (base rate, after any downsampling and after the
-   limiter), a memoryless **final clamp** enforces the contract ceilings
-   exactly per channel:
+   limiter), a memoryless **final clamp** enforces the contract limiter
+   ceiling exactly per channel:
 
    ```
-   C_final = clip_enable ? min(C_lim, C_clip) : C_lim
+   C_final = C_lim
    y = clamp(y, -C_final, +C_final)
    ```
 
-   It only catches residual FIR ringing, rounding or smoothing residue;
-   it is always active and cannot be disabled. Tests measure how often it
-   is active; the M3/M4 evidence tunes the guard values within the
-   recorded limits. A Peak-mode Clipper path also applies the same
-   base-rate clamp at `C_clip` immediately after its downsample, before
-   the base-rate limiter, so the limiter sees a clean clipper result.
+   The Clipper ceiling is fixed above 0 dBFS and Limiter Ceiling is
+   0…−3 dBFS, so the Limiter ceiling is always the stricter final
+   ceiling; the final clamp is `C_lim` in every path, with or without
+   the Clipper. It only catches residual FIR ringing, rounding or
+   smoothing residue; it is always active and cannot be disabled. Tests
+   measure how often it is active; the M3/M4 evidence tunes the guard
+   values within the recorded limits. In the Peak-mode Clipper path,
+   whether a base-rate clamp at `C_clip` is also applied immediately
+   after the clipper downsample (before the base-rate limiter) is settled
+   with the guard in M3; the final output ceiling stays `C_lim`.
 3. **True Peak guarantee:** after the 4× limiter and final downsample,
    tests verify the output's true peak with an independent 4×/8×
    reference estimator on adversarial inter-sample-peak signals (fs/4
@@ -550,9 +566,10 @@ never cascaded resamplers.
    if the provisional guard is insufficient, it is raised before exit and
    the value is updated in this TS/decision log. The final sample clamp
    is always part of the guarantee for sample peaks.
-4. Guard margins make steady limited/clipped peaks sit up to the guard
-   dB below the contract ceiling; the contract *never* allows exceeding
-   it. Guard values are the minimum that pass the M3/M4 ceilings tests.
+4. Guard margins make steady limited/clipped stage peaks sit up to the
+   guard dB below their stage contract ceilings; the plugin output
+   contract *never* allows exceeding the active Limiter ceiling. Guard
+   values are the minimum that pass the M3/M4 ceilings tests.
 
 ### 3.6 Limiter (FR-18, FR-19, FR-26)
 
@@ -984,10 +1001,11 @@ display on next poll/write.
 **Clipper (M3/M4):** below `T` bit-exact identity; ceiling never exceeded
 (dense inputs incl ±24 dBFS); odd symmetry; monotonic; C1 value/slope
 matches at `T` and upper knee edge; flat at `C` above edge; exact
-constants; no NaN/Inf; float/double tolerance; per-channel independence;
-after 4× downsample (M4) adversarial flat-topped signals never exceed
-contract ceiling after clamp; record guard value, clamp activation count,
-alias/ringing floor. Stage OFF bit-exact identity test.
+constants (fixed in M3); no NaN/Inf; float/double tolerance; per-channel
+independence; after 4× downsample (M4) adversarial flat-topped signals
+stay within the clipper's measured guard/clamp contract and final output
+never exceeds the Limiter ceiling; record guard value, clamp activation
+count, alias/ringing floor. Stage OFF bit-exact identity test.
 
 **Global Gain / Side Trim (M1):** range endpoints, 0 dB exact identity
 (after snap), ±24/±3 dB values; Side Trim mono sum invariant
@@ -1098,8 +1116,8 @@ multiarch run is a milestone-exit checkpoint.
 
 | Risk | Handling |
 |---|---|
-| FIR decimation ringing exceeds Clipper/Limiter ceilings | Guard margins inside 4× paths + always-on final base-rate clamp at the stricter active ceiling (§3.4/§3.5); adversarial ceilings tests are M3/M4 exit gates; guard constants tuned by recorded measurement; no "bleeding" above configured ceiling. |
-| Guard makes steady peaks sit slightly below contract ceiling | Clipper guard provisional 0.05 dB (working ceiling ≥ −0.15 dBFS, owner cap); no Waveshaper guard; True Peak limiter guard provisional 0.10 dB; tuned to minimum passing measurements; documented in TS/decision log; final base-rate clamp remains strict. |
+| FIR decimation ringing exceeds Clipper/Limiter ceilings | Guard margins inside 4× paths + always-on final base-rate clamp at the Limiter ceiling (§3.4/§3.5); adversarial ceilings tests are M3/M4 exit gates; guard constants tuned by recorded measurement; no "bleeding" above configured Limiter ceiling; Clipper guard keeps decimation overshoot near its own nominal above-zero ceiling so the limiter does not absorb extra reduction. |
+| Guard makes steady peaks sit slightly below contract ceiling | Clipper guard is an M3-tuned margin (exact value fixed with the above-zero ceiling; no Waveshaper guard); True Peak limiter guard provisional 0.10 dB; tuned to minimum passing measurements; documented in TS/decision log; final base-rate clamp at Limiter ceiling remains strict. |
 | True-peak ceiling after final decimation (inter-sample) | 4× module guard + final base-rate clamp; M4 independent true-peak reference tests on phase-rotated/inter-sample workloads must pass before exit; guard raised if needed. |
 | Latency changes when toggling Peak nonlinear stages or Limiter Mode | Deterministic formula plus fade-to-zero topology swap and message-thread `setLatencySamples` publish; tests verify exact sample delay and host update; Fade masks audio discontinuity. |
 | 4× double-precision CPU on Asahi/Linux arm64 | Polyphase FIR keeps cost ~260 mult per pass per channel; measure M4 CPU; no arch intrinsics; plain portable loops first; optimize only with measured need. |
@@ -1117,9 +1135,10 @@ multiarch run is a milestone-exit checkpoint.
 `doc/ai/decisions.md` records (newest first, dated 2026-12-26/27):
 host identity; reuse permitted for AGPLv3-compatible sources with
 attribution (supersedes the reference-only row; LSP LGPL-3.0-or-later
-and Airwindows MIT eligible, study/reuse allowed); Clipper fixed
-−0.1 dBFS with 0.25 dB sine knee and 0.05 dB working guard (working
-ceiling ≥ −0.15 dBFS); True Peak 4× ITU-style linear-phase FIR
+and Airwindows MIT eligible, study/reuse allowed); Clipper fixed above
+0 dBFS with 0.25 dB sine knee, not tracking Limiter Ceiling, ringing
+guard retained for M3 tuning (supersedes the fixed −0.1 dBFS ceiling and
+its 0.05 dB/−0.15 dBFS cap); True Peak 4× ITU-style linear-phase FIR
 (superseded architecture row); limiter link shared worst-case linear
 gain (minimum of the two = greater attenuation, max reduction) + dB
 blend; limiter ceiling threshold + Release rotary 10–1000 ms
@@ -1144,7 +1163,7 @@ this document, not product rulings; the owner may veto at review.
 | Third-party code and licence compatibility | Reuse-first per FR §11: LSP LGPL-3.0-or-later and Airwindows MIT are AGPLv3-compatible and eligible for reuse/study with attribution; no new deps; provenance rule + table recorded; no third-party DSP imported at v0.1. | §2 |
 | Mono / stereo bus handling | Buses accept mono→mono and stereo→stereo only; layout read per block + atomic mono flag; Side Trim bypass on mono, grey/blocked UI, lives again on stereo; no no-side detector. | §3.1, §3.2, §6 |
 | Waveshaper curve | Original S-curve derivation with cited textbook building blocks, constants, `expm1` stability/threshold rationale, identity branch, low-level alias discussion, C1/monotonicity/endpoints/asymptote proofs/tests; cost; human doc M2. | §3.3 |
-| Clipper kernel | Fixed sine-knee formula C/T/K, C1 monotone ceiling proof, below-knee identity; 0.05 dB working guard (working ceiling ≥ −0.15 dBFS) + strict final clamp; no Waveshaper guard; LSP sine-knee checked for fit but independently written. | §3.4, §3.5 |
+| Clipper kernel | Fixed sine-knee formula C/T/K with ceiling above 0 dBFS (exact level fixed in M3), C1 monotone ceiling proof, below-knee identity; ringing guard retained as an M3-tuned margin + final clamp at Limiter ceiling; no Waveshaper guard; LSP sine-knee checked for fit but independently written. | §3.4, §3.5 |
 | LSP Clipper link | `slink` affects sidechain/ODP detector, not clip curve; no clipper link in TryHard; limiter link independently implemented. | §2.2, §3.6 |
 | Limiter | Peak and True Peak detectors, 4× BS.1770-style FIR, ceiling/lookahead/attack/release law, link min+dB, latency matrix (FR-4), guards/clamp. | §3.5, §3.6 |
 | Oversampling / aliasing policy | Fixed 4×: dedicated True Peak all-through path; Peak shared 4× for WS/Clip only when active; all-off Peak no resampler; 257-tap FIR, 64-sample base roundtrip latency; guard/clamp; CPU risk; tests. | §3.5, §7, §9 |
@@ -1154,9 +1173,14 @@ this document, not product rulings; the owner may veto at review.
 
 ### 10.3 Open items
 
-None at TS freeze. All non-product technical choices are fixed above;
-implementation measurement constants (guard dB, filter/alias evidence)
-are verification gates in M3/M4 with the initial values stated in §3.4
-and §3.5, and guard values only move in the safe direction (more margin)
-unless the owner rules otherwise. Owner freeze of this TS closes stage 2;
-stage 3 implementation starts only on explicit owner "go".
+One owner-deferred technical item: the Clipper's exact fixed ceiling
+above 0 dBFS (the above-zero direction is ruled), its knee constants,
+the ringing guard margin `kClipGuardDb`, and whether the Peak-mode
+Clipper path keeps a base-rate clamp at `C_clip` after its downsample
+are fixed in the M3 milestone plan with recorded measurements. All other
+non-product technical choices are fixed above; implementation
+measurement constants (guard dB, filter/alias evidence) are verification
+gates in M3/M4 with the initial values stated in §3.4 and §3.5, and
+guard values only move in the safe direction (more margin) unless the
+owner rules otherwise. Owner freeze of this TS closes stage 2; stage 3
+implementation starts only on explicit owner "go".

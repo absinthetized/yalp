@@ -1092,12 +1092,18 @@ release; hold reset click and mode-switch reset; over-0 lamp strictly
 zero; no meter changes
 audio (bit-exact audio with/without meter reads).
 
-**Host/manual matrix (M5):** Reaper macOS/Linux and Ardour macOS/Linux
-on preset artifacts; AU best-effort smoke; offline vs realtime playback
-comparison (FR-2); persistence across instance/session restart (FR-3);
-host bypass (FR-10); control/meter behavior at all zoom steps; mono bus
-Side Trim grey/live; monitor ceiling for setting values; shell commands
-logged with quoted checkpoint summaries.
+**Host/manual checkpoints:** every milestone exit runs both manual host
+checks — macOS host smoke on the auto-installed bundles (Reaper
+CLAP/VST3/AU as applicable) and bare-metal Asahi Tier-2 (Reaper/Ardour)
+on arm64 artifacts staged at HEAD with
+`scripts/stage-linux-artifacts.sh --plugin tryhard`; containers cover
+compile/tests only and never replace either check. **M5 host/manual
+matrix:** Reaper macOS/Linux and Ardour macOS/Linux on preset artifacts;
+AU best-effort smoke; offline vs realtime playback comparison (FR-2);
+persistence across instance/session restart (FR-3); host bypass (FR-10);
+control/meter behavior at all zoom steps; mono bus Side Trim grey/live;
+monitor ceiling for setting values; shell commands logged with quoted
+checkpoint summaries.
 
 ## 8. Milestones and exit criteria (FR mapping)
 
@@ -1114,14 +1120,17 @@ lists the milestones with tags deferred until the owner cuts the first
 one at M5.
 
 **Multiarch timing:** the Linux arm64 lane ran green at M0. The first
-x64 lane (`--x64`) and any Asahi/Tier-2 artifact staging happen at M1,
+x64 lane (`--x64`) and bare-metal Asahi Tier-2 staging begin at M1,
 once the Peak limiter (the first DSP stage) exists; from M1 on the
-multiarch run is a milestone-exit checkpoint.
+milestone-exit checkpoint is: Linux arm64 + x64 container lanes green
+**and** the manual macOS + bare-metal Asahi host checks completed
+(AGENTS.md rule 17; artifacts staged at HEAD with
+`scripts/stage-linux-artifacts.sh --plugin tryhard`).
 
 | Milestone | Goal / scope | Exit criteria (FR) | Release state |
 |---|---|---|---|
 | **M0 — scaffold, identity, plumbing** | Plugin directory/CMake, identity metadata, buses (mono/stereo), parameter table/APVTS, state v1, host bypass, test scaffold, SPDX headers, AGPLv3 notices, lane wiring (`tryhard_dev`, `check-all --plugin tryhard`), initial docs. | Builds VST3/CLAP/AU in macOS preset; plugin loads with identity; `tryhard.*` test lane green; state round-trip all ten params/defaults; host bypass bit-exact; params persistence (FR-3, FR-5, FR-6, FR-7, FR-8, FR-10, FR-11, FR-21 metadata, FR-22 buses). | untagged |
-| **M1 — core chain, Peak limiter** | Global Gain, Side Trim (mono inert logic), Peak limiter (ceiling/release/link/character, linear-dB preview lookahead, final clamp), 20 ms smoothing, latency reporting Peak, GR/output meter detector internals; red/green tests. | FR-12, FR-13, FR-14 DSP/processor behavior, FR-18 Peak limiter behavior including Character, FR-19 link (min+dB), FR-4 Peak latency, FR-21 DSP automation smoothing, FR-1/FR-2 tests; limiter ceiling/release/character/link/latency/state tests green; first multiarch checkpoint (Linux arm64 + x64 lanes green). True Peak mode selection may persist but processes as Peak until M4. | untagged |
+| **M1 — core chain, Peak limiter** | Global Gain, Side Trim (mono inert logic), Peak limiter (ceiling/release/link/character, linear-dB preview lookahead, final clamp), 20 ms smoothing, latency reporting Peak, GR/output meter detector internals; red/green tests. | FR-12, FR-13, FR-14 DSP/processor behavior, FR-18 Peak limiter behavior including Character, FR-19 link (min+dB), FR-4 Peak latency, FR-21 DSP automation smoothing, FR-1/FR-2 tests; limiter ceiling/release/character/link/latency/state tests green; first multiarch checkpoint (Linux arm64 + x64 lanes green) and manual host checkpoint (macOS + bare-metal Asahi). True Peak mode selection may persist but processes as Peak until M4. | untagged |
 | **M2 — Waveshaper** | Waveshaper curve + numerical stability TDD; base-rate Peak integration of the stage (no oversampling yet); `plugins/tryhard/doc/human/waveshaper.md` human doc delivered; tests. | FR-15, FR-16 with full stability matrix, FR-20 Steepness 0 % bit-exact identity; owner reviews assertions before implementation; human waveshaper doc current; curve tests green under sanitizers; multiarch checkpoint. | untagged |
 | **M3 — Clipper** | Clipper sine-knee curve + ceiling proof; base-rate Peak integration (no oversampling yet); clip duty/depth detector internals; tests. | FR-17 static ceiling/knee, FR-20 Clipper OFF bit-exact, FR-25 clip detector math; owner reviews assertions before implementation; ceiling tests green under sanitizers; multiarch checkpoint. | untagged |
 | **M4 — True Peak + oversampling** | Shared 4× polyphase FIR resampler; Peak nonlinear path becomes 4× through WS/Clip then downsampled before the base-rate limiter; True Peak mode runs one 4× path through WS/Clip/Limiter, downsampled after the limiter; guards + final base-rate clamp; topology transitions/latency updates; true-peak meter source; Waveshaper and Clipper base-rate ceiling tests re-run after decimation; adversarial ceiling/aliasing measurements recorded and guard values finalized. | FR-4 latency matrix; FR-17/18/20 ceilings after decimation; FR-18 True Peak mode with dBTP ceiling gate; FR-1 click-free topology transitions; FR-25/26/27 meter sources available; oversampler tests green; multiarch checkpoint. | untagged |

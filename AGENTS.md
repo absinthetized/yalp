@@ -192,6 +192,15 @@ Toolchain profile: cmake-ninja (declared in
    asking until the owner says stop; no stage starts before the previous
    deliverable is merged, and no code is written before the TS is
    frozen. Procedure: `.opencode/skills/plugin-kit/SKILL.md` §New plugin.
+17. **Milestone-exit manual checkpoint = macOS + Asahi (owner, 2027-01-01):**
+   every milestone exit runs **both** manual host checks: the macOS host
+   smoke on the auto-installed bundles (Reaper CLAP/VST3/AU as
+   applicable) and the bare-metal Asahi Tier-2 smoke
+   (Reaper/Ardour) on artifacts staged at the current HEAD with
+   `scripts/stage-linux-artifacts.sh --plugin <name>` (rule 13).
+   Container lanes (`docker-check.sh` arm64/x64, `check-all.sh`) cover
+   compile/tests only and never replace either manual check. Record both
+   outcomes in the milestone plan before closing the exit checkpoint.
 
 ## Plugin facts (pointers)
 

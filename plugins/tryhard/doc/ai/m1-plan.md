@@ -65,7 +65,10 @@ enable parameters persist but no stage exists until M2/M3.
   split-block bit-identical output; repeated prepare resets state;
   sanitizer lane runs the DSP sources.
 - First multiarch checkpoint (TS §8): Linux arm64 and Linux x64 (`--x64`)
-  lanes green through `scripts/docker-check.sh`.
+  lanes green through `scripts/docker-check.sh`; manual host checkpoint
+  on both macOS (Reaper, auto-installed bundles) and bare-metal Asahi
+  (Reaper/Ardour, arm64 artifacts staged at HEAD with
+  `scripts/stage-linux-artifacts.sh --plugin tryhard`) (AGENTS.md rule 17).
 - Untagged at exit: no tag, no `CHANGELOG.md`, `project(VERSION)` stays
   `0.1.0`.
 
@@ -460,9 +463,15 @@ meters/chain plus processor and CMake); each commit stays atomic.
   Rosetta) both report ALL GREEN; logs at `build/docker-arm64/logs/` and
   `build/docker-x64/logs/`. The first `--x64` provisioning can take
   a long time under emulation.
-- Owner manual Tier-2 smoke (milestone exit, proposed): macOS Reaper
-  CLAP — Global Gain +6 dB into Ceiling −1 dBFS: output peaks stay at or
-  below −1 dBFS, host delay compensation aligns the output, mono track
-  Side Trim has no effect and the parameter is retained.
+- Owner manual host checkpoint (milestone exit, proposed; AGENTS.md
+  rule 17 — both platforms):
+  - **macOS Reaper** (auto-installed bundles, CLAP): Global Gain +6 dB
+    into Ceiling −1 dBFS: output peaks stay at or below −1 dBFS, host
+    delay compensation aligns the output, mono track Side Trim has no
+    effect and the parameter is retained.
+  - **Bare-metal Asahi** (stage arm64 artifacts at HEAD:
+    `scripts/stage-linux-artifacts.sh --plugin tryhard`; load on the
+    Asahi box in Reaper/Ardour): same checks on Linux arm64, plus the
+    editor stamp matches HEAD (`TryHard v0.1.0 / <sha>`).
 
 PR/merge and tag decisions are owner-only after checkpoints go green.

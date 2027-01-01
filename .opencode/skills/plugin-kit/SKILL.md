@@ -70,6 +70,13 @@ appended); rulings go in `doc/ai/decisions.md` at decision time.
   Then rule 8 red/green, the comment standard, quiet lane summaries,
   `CHANGELOG.md` in the behaviour PR, user docs with the milestone, the
   plugin's `release-table.md`.
+- **Milestone-exit manual checkpoint (AGENTS.md rule 17):** container
+  lanes (`check-all.sh`, `docker-check.sh` arm64 + `--x64`) cover
+  compile/tests only. Every milestone exit also runs **both** manual host
+  checks: macOS host smoke on the auto-installed bundles and bare-metal
+  Asahi Tier-2 smoke on artifacts staged with
+  `scripts/stage-linux-artifacts.sh --plugin <name>` at the current HEAD.
+  Record both outcomes in the milestone plan before closing the exit.
 
 ## Ledgers
 

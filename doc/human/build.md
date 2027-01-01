@@ -87,8 +87,10 @@ mismatch fails the gate, on an untagged HEAD mismatches are warnings.
 
 The pipeline's unit for "it works in a host" is the ear + the panel:
 
-- Load the freshly built formats in Reaper (macOS, or Asahi via the
-  transfer lane of §8.1); check the editor opens, the status band reads
+- At every milestone exit run both manual host checks: macOS Reaper on
+  the auto-installed bundles, and bare-metal Asahi (Reaper/Ardour) on
+  arm64 artifacts staged via the transfer lane of §8.1 (AGENTS.md
+  rule 17). Check the editor opens, the status band reads
   standby (gray), and with `Active` engaged + a dry tap routed (see
   [`usage.md`](../../plugins/makegain/doc/human/usage.md)) the
   applied-gain readout settles near 0 dB on a transparent gain stage.
@@ -192,7 +194,7 @@ The project therefore uses a **two-tier loop**:
 |---|---|---|
 | **Tier 1 — Docker on the mac, arm64 lane** | Linux configure + build + ctest (incl. sanitizer lane) inside an arm64 Fedora container *natively* on Apple Silicon — no emulation | every commit |
 | **Tier 1 — Docker on the mac, amd64 lane (`--x64`)** | same inside an amd64 container — runs under Rosetta emulation on Apple Silicon (§8.2; exercise of DSP kernels against different codegen/libm) | on-demand / pre-PR (slow: first provisioning ~30–90 min, later runs layer-cached) |
-| **Tier 2 — bare-metal Asahi** | the oracle for what Tier 1 cannot see: bootstrap on real hardware, DAW load (Reaper/Ardour), PipeWire audio | per milestone |
+| **Tier 2 — bare-metal Asahi** | the oracle for what Tier 1 cannot see: bootstrap on real hardware, DAW load (Reaper/Ardour), PipeWire audio; paired with the macOS host smoke at every milestone exit (AGENTS.md rule 17), artifacts staged with `scripts/stage-linux-artifacts.sh --plugin <name>` | per milestone |
 
 **Prerequisite:** any arm64-capable Docker environment (OrbStack, Docker
 Desktop, colima — any is fine; agents use only the committed

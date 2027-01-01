@@ -56,6 +56,13 @@ public:
     // Editor/test access to the parameter tree.
     juce::AudioProcessorValueTreeState& getApvts() { return apvts; }
 
+    // --- M1 DSP wiring accessors (RED stub in C6, real in C7) ---
+    bool isMonoBus() const noexcept;
+    float getGainReductionDb() const noexcept;
+    float getOutputPeakBarDb() const noexcept;
+    float getOutputPeakHoldDb() const noexcept;
+    void requestOutputHoldReset() noexcept;
+
     // Provenance shown in the editor shell and checked by tests:
     // "TryHard v<version> / <short-sha>".
     static juce::String getBuildStamp();

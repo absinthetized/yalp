@@ -33,6 +33,33 @@ void TryHardProcessor::processBlock (juce::AudioBuffer<float>&, juce::MidiBuffer
     // M0 scaffold: no DSP stages yet — audio passes through untouched.
 }
 
+bool TryHardProcessor::isMonoBus() const noexcept
+{
+    // RED stub: reports stereo; real layout tracking lands in C7.
+    return false;
+}
+
+float TryHardProcessor::getGainReductionDb() const noexcept
+{
+    // RED stub: meters not wired yet.
+    return 0.0f;
+}
+
+float TryHardProcessor::getOutputPeakBarDb() const noexcept
+{
+    return -60.0f;
+}
+
+float TryHardProcessor::getOutputPeakHoldDb() const noexcept
+{
+    return -60.0f;
+}
+
+void TryHardProcessor::requestOutputHoldReset() noexcept
+{
+    // RED stub: no meter state yet.
+}
+
 void TryHardProcessor::processBlockBypassed (juce::AudioBuffer<float>& buffer,
                                              juce::MidiBuffer&)
 {

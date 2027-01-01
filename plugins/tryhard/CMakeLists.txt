@@ -115,8 +115,12 @@ add_executable(tryhard_tests
   tests/dsp/smoother_test.cpp
   tests/dsp/gain_stage_test.cpp
   tests/dsp/limiter_test.cpp
+  tests/dsp/meters_test.cpp
+  tests/dsp/chain_test.cpp
   src/dsp/gain_stage.cpp
-  src/dsp/limiter.cpp)
+  src/dsp/limiter.cpp
+  src/dsp/meters.cpp
+  src/dsp/chain.cpp)
 
 target_include_directories(tryhard_tests PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/src/dsp)
@@ -143,13 +147,16 @@ add_test(NAME tryhard.framework COMMAND tryhard_tests "[framework]")
 add_test(NAME tryhard.smoother  COMMAND tryhard_tests "[smoother]")
 add_test(NAME tryhard.gain      COMMAND tryhard_tests "[gain]")
 add_test(NAME tryhard.limiter   COMMAND tryhard_tests "[limiter]")
+add_test(NAME tryhard.meters    COMMAND tryhard_tests "[meters]")
+add_test(NAME tryhard.chain     COMMAND tryhard_tests "[chain]")
 
 # --- JUCE-linked plumbing tests (state/parameters/buses/bypass) --------------
 # Plugin targets are not built under sanitizers (TS §7); this target links
 # the TryHard shared-code library and runs every preset untinted.
 add_executable(tryhard_plugin_tests
   tests/plugin/plumbing_test.cpp
-  tests/plugin/buses_bypass_test.cpp)
+  tests/plugin/buses_bypass_test.cpp
+  tests/plugin/dsp_wiring_test.cpp)
 
 target_include_directories(tryhard_plugin_tests PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/src)
@@ -167,6 +174,7 @@ add_test(NAME tryhard.parameters COMMAND tryhard_plugin_tests "[parameters]")
 add_test(NAME tryhard.state      COMMAND tryhard_plugin_tests "[state]")
 add_test(NAME tryhard.buses      COMMAND tryhard_plugin_tests "[buses]")
 add_test(NAME tryhard.bypass     COMMAND tryhard_plugin_tests "[bypass]")
+add_test(NAME tryhard.wiring     COMMAND tryhard_plugin_tests "[wiring]")
 
 # --- dev target -------------------------------------------------------------
 # Builds the shared code, all format bundles and both test executables so

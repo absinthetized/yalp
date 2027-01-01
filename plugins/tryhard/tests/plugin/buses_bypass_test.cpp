@@ -138,10 +138,3 @@ TEST_CASE ("bypass: no internal bypass control and bit-exact host bypass", "[byp
     checkHostBypass (juce::AudioChannelSet::mono());
     checkHostBypass (juce::AudioChannelSet::stereo());
 }
-
-TEST_CASE ("M0 pass-through: processBlock leaves samples untouched", "[bypass]")
-{
-    // M0 has no DSP stages; this pins the scaffold until M1 adds them.
-    checkSamplesUntouched (juce::AudioChannelSet::mono(), false);
-    checkSamplesUntouched (juce::AudioChannelSet::stereo(), false);
-}

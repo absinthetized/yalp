@@ -62,10 +62,15 @@ juce_add_plugin(TryHard
   COPY_PLUGIN_AFTER_BUILD   TRUE)
 
 target_sources(TryHard PRIVATE
+  src/dsp/chain.cpp
+  src/dsp/chain.h
+  src/dsp/constants.h
   src/dsp/gain_stage.cpp
   src/dsp/gain_stage.h
   src/dsp/limiter.cpp
   src/dsp/limiter.h
+  src/dsp/meters.cpp
+  src/dsp/meters.h
   src/dsp/smoother.h
   src/plugin/TryHardProcessor.cpp
   src/plugin/TryHardProcessor.h

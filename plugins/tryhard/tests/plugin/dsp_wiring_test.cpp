@@ -790,6 +790,15 @@ TEST_CASE ("wiring: meter accessors, hold reset, mode switch, bypass and read-on
         CHECK (std::abs (static_cast<double> (hold) - (-3.0)) <= 0.05);
     }
 
+    // Flush the limiter's lookahead ring and release state left by the
+    // over-ceiling block so the following blocks measure their own peak
+    // (the hold is not reset yet, so it stays at the loud-block ceiling).
+    {
+        juce::AudioBuffer<float> silence (2, 32768);
+        silence.clear();
+        processWhole (processor, silence);
+    }
+
     // Hold reset: still visible before the next block, consumed once at
     // the next block boundary so the hold tracks the new block's peak.
     processor.requestOutputHoldReset();
@@ -823,6 +832,15 @@ TEST_CASE ("wiring: meter accessors, hold reset, mode switch, bypass and read-on
         processWhole (processor, block);
         CHECK (std::abs (static_cast<double> (processor.getOutputPeakHoldDb())
                          - 20.0 * std::log10 (0.1)) <= 0.05);
+
+        // Flush the lookahead delay tail left by the 0.1 block so the
+        // next block's output is its own content (the hold is not reset
+        // here and stays at the 0.1 peak).
+        {
+            juce::AudioBuffer<float> delayFlush (2, 512);
+            delayFlush.clear();
+            processWhole (processor, delayFlush);
+        }
 
         setPhysicalValue (processor, "lim_mode", 0.0f);
         juce::AudioBuffer<float> lower (2, 512);

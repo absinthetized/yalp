@@ -7,6 +7,8 @@
 #include "plugin/state.h"
 #include "ui/TryHardEditor.h"
 
+#include <cmath>
+
 TryHardProcessor::TryHardProcessor()
     // FR-22: one main stereo input bus and one main stereo output bus by
     // default; mono→mono is accepted through isBusesLayoutSupported().
@@ -18,46 +20,105 @@ TryHardProcessor::TryHardProcessor()
 {
 }
 
-void TryHardProcessor::prepareToPlay (double, int)
+tryhard::dsp::ParamSnapshot TryHardProcessor::readSnapshot() const
 {
-    // M0 has no DSP state to prepare; later milestones allocate all audio
-    // buffers here (TS §3.1: processBlock never allocates).
+    // APVTS stores every parameter as an atomic raw value readable on the
+    // audio thread without locking (TS §3.1, §5). Choice raw values are
+    // their integer index as a float; bools are 0/1.
+    const auto raw = [this] (const char* id) noexcept
+    {
+        const auto* value = apvts.getRawParameterValue (id);
+        return value != nullptr ? value->load (std::memory_order_relaxed)
+                                : 0.0f;
+    };
+
+    tryhard::dsp::ParamSnapshot snapshot;
+    snapshot.globalGainDb = raw ("global_gain");
+    snapshot.sideTrimDb = raw ("side_trim");
+    snapshot.wsSteepnessPercent = raw ("ws_steepness");
+    snapshot.clipEnable = raw ("clip_enable") >= 0.5f;
+    snapshot.truePeak = raw ("lim_mode") >= 0.5f;
+    snapshot.limCeilingDb = raw ("lim_ceiling");
+    snapshot.limReleaseMs = raw ("lim_release");
+    snapshot.limCharacter
+        = static_cast<int> (std::lround (raw ("lim_character")));
+    snapshot.limLinkPercent = raw ("lim_link");
+    return snapshot;
+}
+
+void TryHardProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
+{
+    // All DSP memory is allocated here; processBlock never allocates
+    // (TS §3.1). The bus layout has already been chosen by the host via
+    // setBusesLayout(), so the input channel count tells mono from stereo.
+    const int numChannels
+        = juce::jlimit (1, 2, getTotalNumInputChannels());
+    isMonoBus_.store (numChannels == 1, std::memory_order_relaxed);
+
+    tryhard::dsp::Chain::Config config;
+    config.sampleRate = sampleRate;
+    config.numChannels = numChannels;
+    config.maxBlockSamples = juce::jmax (1, samplesPerBlock);
+
+    chain_.prepare (config);
+    chain_.reset (readSnapshot());
+    dspResetPending_.store (false, std::memory_order_relaxed);
+
+    // FR-4/TS §3.6: report the limiter lookahead latency to the host.
+    setLatencySamples (chain_.latencySamples());
 }
 
 void TryHardProcessor::releaseResources()
 {
+    // Prepared allocations stay alive for the next prepareToPlay(); the
+    // chain has no external resources to release.
 }
 
-void TryHardProcessor::processBlock (juce::AudioBuffer<float>&, juce::MidiBuffer&)
+void TryHardProcessor::processBlock (juce::AudioBuffer<float>& buffer,
+                                     juce::MidiBuffer&)
 {
-    // M0 scaffold: no DSP stages yet — audio passes through untouched.
+    const int numSamples = buffer.getNumSamples();
+    const int numChannels = juce::jmin (buffer.getNumChannels(), 2);
+    if (numSamples <= 0 || numChannels <= 0)
+        return;
+
+    const auto snapshot = readSnapshot();
+
+    // An accepted state load asks for a DSP reset at the next block
+    // boundary (snaps smoothers, clears delay rings and meters).
+    if (dspResetPending_.exchange (false, std::memory_order_acq_rel))
+        chain_.reset (snapshot);
+
+    float* channels[2] {
+        buffer.getWritePointer (0),
+        numChannels > 1 ? buffer.getWritePointer (1) : nullptr
+    };
+    chain_.process (channels, numChannels, numSamples, snapshot);
 }
 
 bool TryHardProcessor::isMonoBus() const noexcept
 {
-    // RED stub: reports stereo; real layout tracking lands in C7.
-    return false;
+    return isMonoBus_.load (std::memory_order_relaxed);
 }
 
 float TryHardProcessor::getGainReductionDb() const noexcept
 {
-    // RED stub: meters not wired yet.
-    return 0.0f;
+    return chain_.gainReductionDb();
 }
 
 float TryHardProcessor::getOutputPeakBarDb() const noexcept
 {
-    return -60.0f;
+    return chain_.outputPeakBarDb();
 }
 
 float TryHardProcessor::getOutputPeakHoldDb() const noexcept
 {
-    return -60.0f;
+    return chain_.outputPeakHoldDb();
 }
 
 void TryHardProcessor::requestOutputHoldReset() noexcept
 {
-    // RED stub: no meter state yet.
+    chain_.requestOutputHoldReset();
 }
 
 void TryHardProcessor::processBlockBypassed (juce::AudioBuffer<float>& buffer,
@@ -118,7 +179,12 @@ void TryHardProcessor::setStateInformation (const void* data, int sizeInBytes)
     // parameters, including zoom.
     juce::ValueTree restored;
     if (tryhard::state::decode (data, sizeInBytes, restored))
+    {
         apvts.replaceState (restored);
+        // Accepted state replaced the parameters: ask the audio thread to
+        // snap smoothers and clear delay/meter state at the next block.
+        dspResetPending_.store (true, std::memory_order_release);
+    }
 }
 
 // ---------------------------------------------------------------------------

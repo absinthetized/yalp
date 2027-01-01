@@ -12,6 +12,10 @@
 //   get/setStateInformation() — host session save/load (parameters only)
 #pragma once
 
+#include "dsp/chain.h"
+
+#include <atomic>
+
 #include <juce_audio_processors/juce_audio_processors.h>
 
 class TryHardProcessor : public juce::AudioProcessor
@@ -56,7 +60,7 @@ public:
     // Editor/test access to the parameter tree.
     juce::AudioProcessorValueTreeState& getApvts() { return apvts; }
 
-    // --- M1 DSP wiring accessors (RED stub in C6, real in C7) ---
+    // --- M1 DSP wiring accessors (UI/test side; lock-free meter reads) ---
     bool isMonoBus() const noexcept;
     float getGainReductionDb() const noexcept;
     float getOutputPeakBarDb() const noexcept;
@@ -73,6 +77,18 @@ private:
     // thread; the message thread talks to the parameter objects. The
     // APVTS serializes both sides into one ValueTree (state v1).
     juce::AudioProcessorValueTreeState apvts;
+
+    // M1 signal chain, prepared in prepareToPlay and driven in place by
+    // processBlock. Reads parameters atomically from the APVTS each block.
+    tryhard::dsp::Chain chain_;
+
+    // Snapshot of the live APVTS parameter values for the audio thread.
+    tryhard::dsp::ParamSnapshot readSnapshot() const;
+
+    // Bus width and state-load reset handoff between the host/message
+    // threads and the audio thread (both atomics, lock-free).
+    std::atomic<bool> isMonoBus_ { false };
+    std::atomic<bool> dspResetPending_ { false };
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (TryHardProcessor)
 };

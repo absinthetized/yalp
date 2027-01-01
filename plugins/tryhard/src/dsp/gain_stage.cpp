@@ -26,8 +26,18 @@ void GainStage::prepare (double sampleRate) noexcept
 
 void GainStage::setTargets (double globalGainDb, double sideTrimDb) noexcept
 {
-    gain_.setTarget (std::pow (10.0, globalGainDb / 20.0));
-    side_.setTarget (std::pow (10.0, sideTrimDb / 20.0));
+    // Snap near-unity linear targets to exact 1.0: JUCE's parameter
+    // conversion can leave a ~1e-8 residue on an exact 0 dB setting, and
+    // neutral must be a bit-exact bypass (constants.h kGainSnapEps).
+    auto linearTarget
+        = [] (double db)
+    {
+        const double value = std::pow (10.0, db / 20.0);
+        return std::abs (value - 1.0) <= kGainSnapEps ? 1.0 : value;
+    };
+
+    gain_.setTarget (linearTarget (globalGainDb));
+    side_.setTarget (linearTarget (sideTrimDb));
 }
 
 void GainStage::reset() noexcept

@@ -4,12 +4,17 @@
 // chain.h — M1 DSP chain: Global Gain + Side Trim → Peak limiter → final
 // clamp → meters (TS §3.1, §3.6, §3.7, §3.8).
 //
-// RED stub for M1 C6: API only; the real stage wiring, C_lim clamp and
-// meter integration land in C7.
+// The chain owns the M1 stages in signal order. Parameters arrive as one
+// plain snapshot per host block; the chain splits oversized blocks into
+// sub-blocks of at most maxBlockSamples so the processing order is fixed
+// and never allocates after prepare().
 
 #pragma once
 
 #include "constants.h"
+#include "gain_stage.h"
+#include "limiter.h"
+#include "meters.h"
 
 #include <vector>
 
@@ -56,13 +61,38 @@ public:
                   int numSamples,
                   const ParamSnapshot& snapshot) noexcept;
 
-    int latencySamples() const noexcept { return 0; }
-    float gainReductionDb() const noexcept { return 0.0f; }
-    float outputPeakBarDb() const noexcept { return -60.0f; }
-    float outputPeakHoldDb() const noexcept { return -60.0f; }
-    void requestOutputHoldReset() noexcept {}
+    int latencySamples() const noexcept { return limiter_.latencySamples(); }
+    float gainReductionDb() const noexcept
+    {
+        return meters_.gainReductionDb();
+    }
+    float outputPeakBarDb() const noexcept
+    {
+        return meters_.outputPeakBarDb();
+    }
+    float outputPeakHoldDb() const noexcept
+    {
+        return meters_.outputPeakHoldDb();
+    }
+    void requestOutputHoldReset() noexcept
+    {
+        meters_.requestOutputHoldReset();
+    }
 
 private:
+    PeakLimiter limiter_;
+    GainStage gainStage_;
+    MeterBank meters_;
+
+    int numChannels_ = 0;
     int maxBlockSamples_ = 1;
+
+    // Per-block scratch for the limiter's worst applied gain (GR meter
+    // input), sized in prepare() so process() never allocates.
+    std::vector<float> worstGain_;
+
+    // Last lim_mode selection seen by the chain; an edge clears the
+    // output-peak hold via the meter bank (FR-27).
+    bool truePeakMode_ = false;
 };
 }
